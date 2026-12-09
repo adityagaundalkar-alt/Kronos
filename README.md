@@ -12,6 +12,7 @@ A full-featured academic timetable scheduling app built with React + Vite.
 - Terms: each term has its own timetable that the whole team edits together live (Firebase). Start a term from scratch, or reuse the instructors, rooms and groups of an earlier one. Finished terms can be archived (read-only) and stay listed under "Older terms"
 - Optional custom start/end times for a session inside a slot (e.g. 10:00–11:30 in a 09:00–12:00 slot); clashes are detected by real time overlap, back-to-back sessions are fine
 - Courses, instructors, rooms, student groups management
+- Export the full term to Excel (.xlsx) in the Master Timetable layout: a master grid (weeks, days, rooms, slots), a sheet per student group, course dates, per-course date tables and the change log
 - Export to CSV / JSON
 
 ---
