@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import ExcelJS from "exceljs";
-import { buildTimetableWorkbook, sheetNamer, exportModel, xlsxFileName, programmeOf } from "../src/xlsxExport.js";
+import { buildTimetableWorkbook, sheetNamer, exportModel, xlsxFileName, programmeOf, groupFamilies, splitNotes } from "../src/xlsxExport.js";
 
 const SLOTS = [{ id: "am", label: "09:00 – 12:00", short: "Morning" }, { id: "pm", label: "13:00 – 16:00", short: "Afternoon" }, { id: "ev", label: "16:30 – 19:30", short: "Evening" }];
 const state = () => ({
@@ -24,7 +24,7 @@ const state = () => ({
 describe("Excel export", () => {
   it("makes the sample's sheets in the sample's order", () => {
     const wb = buildTimetableWorkbook(ExcelJS, state());
-    expect(wb.worksheets.map(w => w.name)).toEqual(["C1 CS", "C1 IBM", "Bad Name", "Course Date Summary", "Master Timetable", "Confirmed Dates Instructors", "Change Tracker"]);
+    expect(wb.worksheets.map(w => w.name)).toEqual(["C1 CS", "C1 IBM", "Course Date Summary", "Master Timetable", "Confirmed Dates Instructors", "Change Tracker"]);
   });
 
   it("lays the master grid out as week / day / room / slot with merged cells", () => {
@@ -121,6 +121,36 @@ describe("Excel export", () => {
     const wb = buildTimetableWorkbook(ExcelJS, s);
     expect(wb.getWorksheet("C1 IBM").getCell("L9").value).toContain("Numerical Method");
     expect(wb.getWorksheet("C1 IBM").getCell("E4").value).toContain("English");
-    expect(wb.getWorksheet("Bad Name").getCell("W3").value).toBe("No sessions are assigned to this group yet.");
+    expect(wb.getWorksheet("Bad Name")).toBeUndefined(); // a group with nothing on it gets no tab
+  });
+
+  it("treats a group whose name another extends as its parent", () => {
+    const f = groupFamilies([{ id: "c1", name: "Cohort 1" }, { id: "c1cs", name: "Cohort 1 CS" }, { id: "c12", name: "Cohort 12" },
+      { id: "c3", name: "Cohort 3" }, { id: "c3a", name: "Cohort 3A IBM" }, { id: "x", name: "Year 1", parentId: "c3" }]);
+    expect([...f.get("c1")].sort()).toEqual(["c1", "c1cs"]);
+    expect([...f.get("c1cs")].sort()).toEqual(["c1", "c1cs"]);
+    expect([...f.get("c3")].sort()).toEqual(["c3", "c3a", "x"]);
+    expect([...f.get("c12")]).toEqual(["c12"]);
+  });
+
+  it("shows an umbrella group's tab with its sub-groups' classes", () => {
+    const s = state();
+    s.groups.push({ id: "g0", name: "C1" });
+    const ws = buildTimetableWorkbook(ExcelJS, s).getWorksheet("C1");
+    expect(ws.getCell("L9").value).toContain("Numerical Method");
+    expect(ws.getCell("E4").value).toContain("English");
+  });
+
+  it("doesn't repeat the session number from the notes, and puts the TA on the dates tables", () => {
+    expect(splitNotes({ num: 1, notes: "Session 1 · TA: Ann Lee" })).toEqual({ parts: ["TA: Ann Lee"], ta: "Ann Lee", rest: [] });
+    expect(splitNotes({ num: 2, notes: "Session 1" }).parts).toEqual(["Session 1"]); // a different number is kept
+    const s = state();
+    s.appointments.a.notes = "Session 1 · TA: Ann Lee";
+    s.appointments.b.notes = "Session 2 · TA: Ann Lee · Review";
+    const wb = buildTimetableWorkbook(ExcelJS, s);
+    expect(wb.getWorksheet("Master Timetable").getCell("L9").value).toBe("125-218 Numerical Method\nSorn\nC1 CS\nSession 1\nTA: Ann Lee");
+    const t = wb.getWorksheet("Confirmed Dates Instructors");
+    expect(t.getCell("H4").value).toBe("TA: Ann Lee");
+    expect(t.getCell("L7").value).toBe("Review");
   });
 });
