@@ -28,6 +28,7 @@ import Icon from "./ui/Icon.jsx";
 import AvailabilityGrid from "./features/AvailabilityGrid.jsx";
 import { CommentsPanel, CommentsTab } from "./features/Comments.jsx";
 import AutoScheduleTab from "./features/AutoSchedule.jsx";
+import { downloadTimetableXlsx } from "./xlsxExport.js";
 import { useCollaboration } from "./collab/useCollaboration.js";
 import { CollabModal, ShareModal, RoomBar, AdminKeepBanner, AccessLostModal, ActivityFeed, RolePill } from "./collab/CollabUI.jsx";
 import { codeFromSearch, ROLE_LABEL } from "./access.js";
@@ -585,6 +586,12 @@ function ExportDropdown({state,filterGroups=[]}) {
   const targets=filterGroups.filter(id=>groups.some(g=>g.id===id));
   const targetGroup=targets.length?targets:null; // exported together as one timetable
   const combined=targetGroup?cohortSelection(state,targetGroup):null;
+  const [xlsx,setXlsx]=useState(""); // "", "busy" or an error message
+  async function exportExcel() {
+    setXlsx("busy");
+    try { await downloadTimetableXlsx(state); setXlsx(""); setOpen(false); }
+    catch(e) { console.error(e); setXlsx("Couldn't build the Excel file. Please try again."); }
+  }
 
   return (
     <div ref={ref} style={{position:"relative"}}>
@@ -595,6 +602,24 @@ function ExportDropdown({state,filterGroups=[]}) {
         <div style={{position:"absolute",top:"100%",right:0,marginTop:4,zIndex:50,
           background:"var(--bg3)",border:"1px solid var(--border2)",borderRadius:"var(--r2)",
           minWidth:220,boxShadow:"var(--shadow)",overflow:"hidden"}}>
+          <div style={{padding:"8px 12px",borderBottom:"1px solid var(--border)",
+            fontSize:13,color:"var(--muted)",fontWeight:600}}>
+            Full timetable
+          </div>
+          <button type="button" onClick={exportExcel} disabled={xlsx==="busy"}
+            style={{width:"100%",padding:"10px 14px",cursor:xlsx==="busy"?"progress":"pointer",fontSize:13,textAlign:"left",
+              background:"transparent",border:0,borderBottom:"1px solid var(--border)",color:"inherit",fontFamily:"inherit",
+              display:"flex",alignItems:"center",gap:8}}
+            onMouseEnter={e=>e.currentTarget.style.background="var(--bg4)"}
+            onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
+            <span style={{fontSize:14}}>📗</span>
+            <div>
+              <div style={{fontWeight:500}}>{xlsx==="busy"?"Preparing Excel file…":"Export to Excel (.xlsx)"}</div>
+              <div style={{fontSize:11.5,color:xlsx&&xlsx!=="busy"?"var(--danger)":"var(--muted)"}}>
+                {xlsx&&xlsx!=="busy"?xlsx:"Master timetable, a sheet per group, course dates"}
+              </div>
+            </div>
+          </button>
           <div style={{padding:"8px 12px",borderBottom:"1px solid var(--border)",
             fontSize:13,color:"var(--muted)",fontWeight:600}}>
             Export Cohort Timetable
@@ -2208,6 +2233,7 @@ function SettingsTab({state,setState,toast}) {
         <div style={{fontSize:13.5,fontWeight:600,color:"var(--muted)",
   marginBottom:12}}>Data management</div>
         <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+          <Btn variant="outline" onClick={()=>downloadTimetableXlsx(state).catch(e=>{console.error(e);toast("Couldn't build the Excel file","error");})}><Icon name="download" size={15}/> Export Excel</Btn>
           <Btn variant="outline" onClick={exportData}><Icon name="download" size={15}/> Export JSON</Btn>
           <Btn variant="outline" onClick={()=>importRef.current?.click()}>Import JSON</Btn>
           <input ref={importRef} type="file" accept=".json,application/json" aria-label="Import JSON file" onChange={importData} style={{display:"none"}}/>
