@@ -21,6 +21,33 @@ export const XLSX_FILLS = {
   sky: "9BC2E6", emerald: "A9D08E", rose: "F4B6C2", violet: "C9B6E8", amber: "FFC000",
   orange: "F4B183", lime: "C6E0B4", pink: "F8CBE0", cyan: "44BAB3", slate: "D0D7E1",
 };
+// The sample's colour code: CS classes teal, business (IBM) classes orange, general education yellow.
+export const PROGRAMME_FILLS = { cs: "44BAB3", business: "ED7D31", gened: "FFC000" };
+export const PROGRAMME_LABELS = { cs: "CS classes", business: "Business classes", gened: "Gen-ed classes" };
+
+/**
+ * Which programme a class belongs to, for its colour: "cs", "business", "gened" or "" (unknown: the course colour is used).
+ * The course code decides first, as in the sample (117-… gen-ed, 125-/128-… CS, 130- to 139-… business); otherwise its
+ * student groups: only CS groups → CS, only IBM/business groups → business, both → gen-ed.
+ */
+export function programmeOf(a, groupById = new Map()) {
+  const code = String(a?.courseCode || "").trim();
+  const m = /^(\d{3})\s*-/.exec(code);
+  if (m) {
+    const p = Number(m[1]);
+    if (p === 117) return "gened";
+    if (p === 125 || p === 128) return "cs";
+    if (p >= 130 && p <= 139) return "business";
+  }
+  const kinds = new Set((a?.groupIds || []).map(id => {
+    const name = String(groupById.get(String(id))?.name || "").toUpperCase();
+    if (/\bCS\b/.test(name)) return "cs";
+    if (/\b(IBM|IB|BBA|BUSINESS|BUS)\b/.test(name)) return "business";
+    return "";
+  }).filter(Boolean));
+  if (!a?.courseId && !code) return "";
+  return kinds.size === 2 ? "gened" : kinds.size === 1 ? [...kinds][0] : "";
+}
 const ROOM_HEADER = "FFC000";
 const HOLIDAY = "E95554";
 const NAVY = "17365D", BLUE = "4472C4", PALE = "D9EAF7", HEAD = "E7E6E6";
@@ -55,10 +82,20 @@ export function exportModel(state) {
   const groups = (s.groups || []).filter(Boolean);
   const courses = (s.courses || []).filter(Boolean);
   const byId = list => new Map(list.map(x => [x.id, x]));
-  const roomById = byId(rooms), instrById = byId((s.instructors || []).filter(Boolean)), groupById = byId(groups), courseById = byId(courses);
+  const roomById = byId(rooms), instrById = byId((s.instructors || []).filter(Boolean)), groupById = new Map(groups.map(g => [String(g.id), g])), courseById = byId(courses);
   const slotIds = new Set(slots.map(x => x.id));
+  const idList = v => (Array.isArray(v) ? v : v && typeof v === "object" ? Object.values(v) : []).filter(Boolean).map(String);
+  // A session's groups; when it has none of its own, those of its section, else the course's default groups.
+  const groupsOf = a => {
+    const own = idList(a.groupIds);
+    if (own.length) return own;
+    const course = courseById.get(a.courseId);
+    const sec = sectionsOf(course).find(x => x.id === a.sectionId);
+    return idList(sec?.groupIds).length ? idList(sec.groupIds) : idList(course?.defaultGroupIds);
+  };
   const appts = Object.values(s.appointments || {})
     .filter(a => a && slotIds.has(a.timeId) && a.dayIdx >= 0 && a.dayIdx < DAY_COUNT && WEEKS.some(w => w.n === a.weekNum))
+    .map(a => ({ ...a, groupIds: groupsOf(a) }))
     .sort(byTimeline(slots));
   const roomKey = a => (a.roomId && roomById.has(a.roomId) ? a.roomId : NO_ROOM);
   const columns = rooms.map(r => ({ key: r.id, label: Number(r.capacity) > 0 ? `${r.name} (${r.capacity})` : r.name, name: r.name }));
@@ -72,14 +109,17 @@ export function exportModel(state) {
   const timeText = a => { const r = apptRange(a, slots); return r ? `${fromMinutes(r.start)} - ${fromMinutes(r.end)}` : spaced(slots.find(x => x.id === a.timeId)?.label); };
   const cellText = a => [title(a), instructorOf(a), groupNames(a), a.section, customLabel(a), event(a), a.notes]
     .map(x => String(x || "").trim()).filter(Boolean).join("\n");
-  const colorOf = a => XLSX_FILLS[courseById.get(a.courseId)?.colorId] || (a.courseId ? XLSX_FILLS.sky : null);
+  const colorOf = a => {
+    const kind = programmeOf(a, groupById);
+    return kind ? PROGRAMME_FILLS[kind] : XLSX_FILLS[courseById.get(a.courseId)?.colorId] || (a.courseId ? XLSX_FILLS.sky : null);
+  };
   return { s, slots, rooms, groups, courses, appts, columns, weeks, holidays, roomKey, roomById, instrById, groupById, courseById, groupNames, instructorOf, title, event, timeText, cellText, colorOf };
 }
 
 /** Group ids a session reaches: its own groups and all their sub-groups. */
 function attendees(groups) {
   const kids = new Map();
-  groups.forEach(g => { if (g.parentId) (kids.get(g.parentId) || kids.set(g.parentId, []).get(g.parentId)).push(g.id); });
+  groups.forEach(g => { if (g.parentId) { const p = String(g.parentId); (kids.get(p) || kids.set(p, []).get(p)).push(String(g.id)); } });
   const memo = new Map();
   return a => {
     const k = (a.groupIds || []).join("|");
@@ -110,6 +150,12 @@ function drawGrid(ws, m, appts) {
   appts.forEach(a => { const k = `${a.weekNum}|${a.dayIdx}|${a.timeId}|${m.roomKey(a)}`; (cells.get(k) || cells.set(k, []).get(k)).push(a); });
   cells.forEach(list => list.sort((x, y) => startKey(x, slots) - startKey(y, slots)));
 
+  // Colour key in the empty first row.
+  Object.assign(ws.getCell(1, 2), { value: "Colour code", font: font(12, true), alignment: center });
+  Object.keys(PROGRAMME_FILLS).forEach((k, i) => Object.assign(ws.getCell(1, firstCol + i), {
+    value: PROGRAMME_LABELS[k], font: font(12, true), alignment: center, fill: fill(PROGRAMME_FILLS[k]), border: box,
+  }));
+  ws.getRow(1).height = 20;
   const blockRows = 2 + slots.length * ROWS_PER_SLOT;
   let row = 2;
   weeks.forEach(w => {
@@ -175,6 +221,7 @@ function courseList(ws, lastCol, group, appts, m) {
   Object.assign(head, { value: Number(group.size) > 0 ? `${group.name} (${group.size} students)` : group.name, font: font(14, true), fill: fill(XLSX_FILLS.cyan), border: box, alignment: { vertical: "middle", wrapText: true } });
   const seen = new Map();
   appts.forEach(a => { const k = a.courseId || m.title(a); if (!seen.has(k)) seen.set(k, a); });
+  if (!seen.size) Object.assign(ws.getCell(3, t), { value: "No sessions are assigned to this group yet.", font: font(12, false, "595959") });
   [...seen.values()].sort((a, b) => m.title(a).localeCompare(m.title(b), undefined, { numeric: true })).forEach((a, i) => {
     Object.assign(ws.getCell(3 + i, n), { value: i + 1, font: font(14, true), border: box, alignment: { horizontal: "center" } });
     Object.assign(ws.getCell(3 + i, t), { value: m.title(a), font: font(14, true), border: box });
@@ -287,7 +334,7 @@ export function buildTimetableWorkbook(ExcelJS, state) {
 
   // Same order as the sample: group sheets, Course Date Summary, Master Timetable, instructors, changes.
   m.groups.forEach(g => {
-    const appts = m.appts.filter(a => reaches(a).has(g.id));
+    const appts = m.appts.filter(a => reaches(a).has(String(g.id)));
     addTimetableSheet(wb, name(g.name), m, appts, (ws, grid) => courseList(ws, grid.lastCol, g, appts, m));
   });
   const summary = wb.addWorksheet(SUMMARY);
