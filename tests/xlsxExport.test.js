@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import ExcelJS from "exceljs";
-import { buildTimetableWorkbook, sheetNamer, exportModel, xlsxFileName } from "../src/xlsxExport.js";
+import { buildTimetableWorkbook, sheetNamer, exportModel, xlsxFileName, programmeOf } from "../src/xlsxExport.js";
 
 const SLOTS = [{ id: "am", label: "09:00 – 12:00", short: "Morning" }, { id: "pm", label: "13:00 – 16:00", short: "Afternoon" }, { id: "ev", label: "16:30 – 19:30", short: "Evening" }];
 const state = () => ({
@@ -98,5 +98,29 @@ describe("Excel export", () => {
     expect(n("x".repeat(40))).toHaveLength(31);
     expect(n("x".repeat(40))).toBe("x".repeat(27) + " (2)");
     expect(xlsxFileName({ settings: { semester: "Term 1/2026" } })).toBe("Term 1-2026 - Master Timetable.xlsx");
+  });
+
+  it("colours classes by programme like the sample: CS teal, business orange, gen-ed yellow", () => {
+    const ws = buildTimetableWorkbook(ExcelJS, state()).getWorksheet("Master Timetable");
+    expect(ws.getCell("L9").fill.fgColor.argb).toBe("FF44BAB3"); // 125-218: CS
+    expect(ws.getCell("E4").fill.fgColor.argb).toBe("FFFFC000"); // 117-403: gen-ed
+    expect([ws.getCell("C1").value, ws.getCell("D1").value, ws.getCell("E1").value]).toEqual(["CS classes", "Business classes", "Gen-ed classes"]);
+    expect(ws.getCell("D1").fill.fgColor.argb).toBe("FFED7D31");
+    const g = new Map([["a", { name: "C4 CS" }], ["b", { name: "C4 IBM" }]]);
+    expect(programmeOf({ courseCode: "135-303", courseId: "x" })).toBe("business");
+    expect(programmeOf({ courseCode: "MKT1", courseId: "x", groupIds: ["b"] }, g)).toBe("business");
+    expect(programmeOf({ courseCode: "ENG", courseId: "x", groupIds: ["a", "b"] }, g)).toBe("gened");
+    expect(programmeOf({ courseCode: "ENG", courseId: "x", groupIds: [] }, g)).toBe("");
+  });
+
+  it("puts sessions without their own groups on the sheets of their section's or course's groups", () => {
+    const s = state();
+    s.appointments.a.groupIds = [];                 // falls back to the course's default groups
+    s.courses[0].defaultGroupIds = ["g2"];
+    s.appointments.c.groupIds = undefined;          // falls back to its section's groups (g1, g2)
+    const wb = buildTimetableWorkbook(ExcelJS, s);
+    expect(wb.getWorksheet("C1 IBM").getCell("L9").value).toContain("Numerical Method");
+    expect(wb.getWorksheet("C1 IBM").getCell("E4").value).toContain("English");
+    expect(wb.getWorksheet("Bad Name").getCell("W3").value).toBe("No sessions are assigned to this group yet.");
   });
 });
