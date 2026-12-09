@@ -74,6 +74,18 @@ export function sheetNamer(reserved = []) {
   };
 }
 
+/**
+ * A session's notes split into parts ("Session 1 · TA: Ann" → ["Session 1", "TA: Ann"]), without a "Session N" that
+ * only repeats the session's own number (the cell already shows it). `ta` is the TA named in the notes, if any.
+ */
+export function splitNotes(a) {
+  const parts = String(a?.notes || "").split(/\s*(?:·|\n|;|\|)\s*/).map(x => x.trim()).filter(Boolean);
+  const own = Number(a?.num) > 0 ? Number(a.num) : null;
+  const kept = parts.filter(p => { const m = /^(?:session|s)\s*#?\s*(\d+)$/i.exec(p); return !(m && own != null && Number(m[1]) === own); });
+  const taPart = kept.find(p => /^TA\s*:/i.test(p));
+  return { parts: kept, ta: taPart ? taPart.replace(/^TA\s*:\s*/i, "").trim() : "", rest: kept.filter(p => p !== taPart) };
+}
+
 /** Everything the sheets need, resolved once: names, ordered weeks, rooms, sessions per cell. */
 export function exportModel(state) {
   const s = state || {};
@@ -107,7 +119,7 @@ export function exportModel(state) {
   const title = a => [a.courseCode, a.courseName].filter(Boolean).join(" ") || "Untitled session";
   const event = a => (Number(a.num) > 0 && a.courseId ? `${isExtra(a) ? "Extra class" : "Session"} ${a.num}` : "");
   const timeText = a => { const r = apptRange(a, slots); return r ? `${fromMinutes(r.start)} - ${fromMinutes(r.end)}` : spaced(slots.find(x => x.id === a.timeId)?.label); };
-  const cellText = a => [title(a), instructorOf(a), groupNames(a), a.section, customLabel(a), event(a), a.notes]
+  const cellText = a => [title(a), instructorOf(a), groupNames(a), a.section, customLabel(a), event(a), splitNotes(a).parts.join(" · ")]
     .map(x => String(x || "").trim()).filter(Boolean).join("\n");
   const colorOf = a => {
     const kind = programmeOf(a, groupById);
@@ -116,19 +128,39 @@ export function exportModel(state) {
   return { s, slots, rooms, groups, courses, appts, columns, weeks, holidays, roomKey, roomById, instrById, groupById, courseById, groupNames, instructorOf, title, event, timeText, cellText, colorOf };
 }
 
-/** Group ids a session reaches: its own groups and all their sub-groups. */
-function attendees(groups) {
+/**
+ * Group families. A group's parent is its parentId, or else the group whose name it extends ("Cohort 1" for
+ * "Cohort 1 CS", "Cohort 3" for "Cohort 3A IBM", but not "Cohort 1" for "Cohort 12"). A group's sheet shows the
+ * sessions of the group itself, of its sub-groups and of the groups above it.
+ */
+export function groupFamilies(groups) {
+  const list = groups.map(g => ({ id: String(g.id), name: String(g.name || "").trim(), parentId: g.parentId ? String(g.parentId) : "" }));
+  const ids = new Set(list.map(g => g.id));
+  const parentOf = new Map();
+  list.forEach(g => {
+    if (g.parentId && ids.has(g.parentId) && g.parentId !== g.id) { parentOf.set(g.id, g.parentId); return; }
+    let best = null;
+    list.forEach(p => {
+      if (p.id === g.id || !p.name || g.name.length <= p.name.length) return;
+      if (!g.name.toLowerCase().startsWith(p.name.toLowerCase())) return;
+      const next = g.name[p.name.length];
+      if (/\d/.test(next)) return;                          // "Cohort 1" is not the parent of "Cohort 12"
+      if (!/\s/.test(next) && !/\d$/.test(p.name)) return;  // whole words, or a letter after a number ("Cohort 3" → "Cohort 3A")
+      if (!best || p.name.length > best.name.length) best = p;
+    });
+    if (best) parentOf.set(g.id, best.id);
+  });
   const kids = new Map();
-  groups.forEach(g => { if (g.parentId) { const p = String(g.parentId); (kids.get(p) || kids.set(p, []).get(p)).push(String(g.id)); } });
-  const memo = new Map();
-  return a => {
-    const k = (a.groupIds || []).join("|");
-    if (memo.has(k)) return memo.get(k);
-    const out = new Set(), stack = [...(a.groupIds || [])];
+  parentOf.forEach((p, c) => (kids.get(p) || kids.set(p, []).get(p)).push(c));
+  const fam = new Map();
+  list.forEach(g => {
+    const out = new Set([g.id]);
+    for (let p = parentOf.get(g.id); p && !out.has(p); p = parentOf.get(p)) out.add(p);
+    const stack = [...(kids.get(g.id) || [])];
     while (stack.length) { const id = stack.pop(); if (out.has(id)) continue; out.add(id); stack.push(...(kids.get(id) || [])); }
-    memo.set(k, out);
-    return out;
-  };
+    fam.set(g.id, out);
+  });
+  return fam;
 }
 
 /**
@@ -221,7 +253,6 @@ function courseList(ws, lastCol, group, appts, m) {
   Object.assign(head, { value: Number(group.size) > 0 ? `${group.name} (${group.size} students)` : group.name, font: font(14, true), fill: fill(XLSX_FILLS.cyan), border: box, alignment: { vertical: "middle", wrapText: true } });
   const seen = new Map();
   appts.forEach(a => { const k = a.courseId || m.title(a); if (!seen.has(k)) seen.set(k, a); });
-  if (!seen.size) Object.assign(ws.getCell(3, t), { value: "No sessions are assigned to this group yet.", font: font(12, false, "595959") });
   [...seen.values()].sort((a, b) => m.title(a).localeCompare(m.title(b), undefined, { numeric: true })).forEach((a, i) => {
     Object.assign(ws.getCell(3 + i, n), { value: i + 1, font: font(14, true), border: box, alignment: { horizontal: "center" } });
     Object.assign(ws.getCell(3 + i, t), { value: m.title(a), font: font(14, true), border: box });
@@ -292,12 +323,13 @@ function addInstructorDates(wb, m) {
       const head = (r, value) => { ws.mergeCells(r, c0, r, c0 + 4); Object.assign(ws.getCell(r, c0), { value, font: font(11, true), fill: fill(color), border: box, alignment: { vertical: "middle", wrapText: true } }); };
       head(top, m.title(a0) + (sec?.name || a0.section ? ` — ${sec?.name || a0.section}` : ""));
       head(top + 1, `Instructor : ${instr || "TBD"}`);
-      head(top + 2, `Groups: ${groups}`);
+      const tas = [...new Set(sessions.map(a => splitNotes(a).ta).filter(Boolean))].join(", ");
+      head(top + 2, tas ? `TA: ${tas}` : `Groups: ${groups}`);
       ["Session", "Date", "Time", "Room", "Remark"].forEach((h, k) => Object.assign(ws.getCell(top + 3, c0 + k), { value: h, font: font(11, true), border: box, alignment: { horizontal: "center" } }));
       sessions.forEach((a, k) => {
         const r = top + 4 + k;
         const label = Number(a.num) > 0 ? (isExtra(a) ? `E${a.num}` : a.num) : "";
-        const remark = [isExtra(a) ? "Extra class" : "", a.notes].filter(Boolean).join(" · ");
+        const remark = [isExtra(a) ? "Extra class" : "", ...splitNotes(a).rest].filter(Boolean).join(" · ");
         [label, longDateYear(slotDate(m.s.week1Start, a.weekNum, a.dayIdx)), m.timeText(a), m.roomById.get(a.roomId)?.name || "", remark]
           .forEach((v, j) => Object.assign(ws.getCell(r, c0 + j), { value: v, border: box, alignment: { horizontal: j === 0 ? "center" : "left", vertical: "top", wrapText: j === 4 } }));
       });
@@ -330,11 +362,13 @@ export function buildTimetableWorkbook(ExcelJS, state) {
   wb.created = new Date();
   const MASTER = "Master Timetable", SUMMARY = "Course Date Summary";
   const name = sheetNamer([MASTER, SUMMARY, "Confirmed Dates Instructors", "Change Tracker"]);
-  const reaches = attendees(m.groups);
+  const families = groupFamilies(m.groups);
 
   // Same order as the sample: group sheets, Course Date Summary, Master Timetable, instructors, changes.
   m.groups.forEach(g => {
-    const appts = m.appts.filter(a => reaches(a).has(String(g.id)));
+    const fam = families.get(String(g.id));
+    const appts = m.appts.filter(a => a.groupIds.some(id => fam.has(id)));
+    if (!appts.length) return; // no tab for a group with nothing on it
     addTimetableSheet(wb, name(g.name), m, appts, (ws, grid) => courseList(ws, grid.lastCol, g, appts, m));
   });
   const summary = wb.addWorksheet(SUMMARY);
