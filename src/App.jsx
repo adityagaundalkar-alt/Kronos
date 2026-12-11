@@ -12,7 +12,7 @@ import { PresenceCtx, CollabCtx } from "./collab/context.js";
 import VersionsPanel from "./features/Versions.jsx";
 import useVersions from "./collab/useVersions.js";
 import { stateFromVersion } from "./versions.js";
-import { planMoves, shiftMoves } from "./move.js";
+import { planMoves, shiftMoves, sessionsOfCourse, setMoves } from "./move.js";
 import { planRepeat } from "./repeat.js";
 import { suggestFixes } from "./fixes.js";
 import { askConfirm, ConfirmProvider } from "./ui/Confirm.jsx";
@@ -695,6 +695,56 @@ function ExportDropdown({state,filterGroups=[]}) {
 // ═══════════════════════════════════════════════════════════════════
 //  SCHEDULE TAB
 // ═══════════════════════════════════════════════════════════════════
+// Move a group of sessions (often every session of one course) to another weekday, time slot and/or room.
+// Each session stays in its own week. Shows what would move, what can't and the new clashes before anything changes.
+function MoveSelectedModal({state,ids,what,days,onMove,onClose}) {
+  const {slots,rooms,appointments}=state;
+  const [day,setDay]=useState(""), [slot,setSlot]=useState(""), [room,setRoom]=useState("__keep");
+  const moves=useMemo(()=>setMoves(ids,{dayIdx:day===""?undefined:+day,timeId:slot||undefined,roomId:room==="__keep"?undefined:room}),[ids,day,slot,room]);
+  const changing=day!==""||slot!==""||room!=="__keep";
+  const maxDay=Math.max(days.length-1,Object.values(appointments||{}).some(a=>a&&a.dayIdx>=5)?5:4);
+  const plan=useMemo(()=>changing?planMoves(state,moves,{maxDay}):null,[state,moves,changing,maxDay]);
+  const where=id=>{const a=appointments[id]; return a?`Week ${a.weekNum} ${DAYS[a.dayIdx]}`:"";};
+  const blockedBy={}; (plan?.blocked||[]).forEach(b=>(blockedBy[b.reason]||=[]).push(where(b.id)));
+  const go=()=>{ if(!plan?.moved.length) return; onMove(moves,what,{confirmed:true}); onClose(); };
+  return (
+    <Modal title={`Move ${what}`} subtitle={`${ids.length} session${ids.length===1?"":"s"}. Each one stays in its own week.`} onClose={onClose} width={520}>
+      <div style={{display:"grid",gap:12}}>
+        <Field label="Day">
+          <select value={day} onChange={e=>setDay(e.target.value)} aria-label="Day">
+            <option value="">Keep each session's day</option>
+            {days.map((d,i)=><option key={i} value={i}>{DAYS_FULL[i]||d}</option>)}
+          </select>
+        </Field>
+        <Field label="Time slot">
+          <select value={slot} onChange={e=>setSlot(e.target.value)} aria-label="Time slot">
+            <option value="">Keep each session's time</option>
+            {slots.map(x=><option key={x.id} value={x.id}>{x.short||x.label}{x.label&&x.short?` (${x.label})`:""}</option>)}
+          </select>
+        </Field>
+        <Field label="Room">
+          <SearchSelect value={room} onChange={setRoom} label="Room" options={[{value:"__keep",label:"Keep each session's room"},{value:"",label:"TBD (no room)"},...rooms.map(r=>({value:r.id,label:r.name,hint:r.capacity?`${r.capacity} seats`:undefined}))]}/>
+        </Field>
+        {plan&&(
+          <div role="status" style={{fontSize:14,display:"grid",gap:6,padding:"10px 12px",border:"1px solid var(--border2)",borderRadius:"var(--r)",background:"var(--bg2)"}}>
+            <div><b>{plan.moved.length}</b> session{plan.moved.length===1?"":"s"} will move{plan.moved.length<ids.length-plan.blocked.length?` (${ids.length-plan.blocked.length-plan.moved.length} already there)`:""}.</div>
+            {Object.entries(blockedBy).map(([r,list])=>(
+              <div key={r} style={{color:"var(--warn)"}}>{list.length} can't move ({r}): {list.slice(0,6).join(", ")}{list.length>6?` and ${list.length-6} more`:""}</div>
+            ))}
+            {plan.newClashes>0
+              ?<div style={{color:"var(--danger, var(--warn))"}}>This creates {plan.newClashes} new clash{plan.newClashes===1?"":"es"}. You can fix them from the Conflicts tab, or undo.</div>
+              :<div style={{color:"var(--muted)"}}>No new clashes.</div>}
+          </div>
+        )}
+        <div style={{display:"flex",justifyContent:"flex-end",gap:8}}>
+          <Btn variant="outline" onClick={onClose}>Cancel</Btn>
+          <Btn variant={plan?.newClashes?"danger":"accent"} disabled={!plan?.moved.length} onClick={go}>{plan?.newClashes?"Move anyway":"Move"}{plan?.moved.length?` ${plan.moved.length}`:""}</Btn>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMany}) {
   const {appointments,courses,instructors,rooms,week1Start,holidays,slots}=state;
   const {canEdit}=useContext(CollabCtx);
@@ -703,6 +753,8 @@ function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMan
   const [selWeek,setSelWeek]=useState(1);
   const [selectMode,setSelectMode]=useState(false);
   const [sel,setSel]=useState([]);
+  const [selWhat,setSelWhat]=useState(""); // the course picked with "Select a course", so the move can be named after it
+  const [moveOpen,setMoveOpen]=useState(false);
   const dragRef=useRef(null);
   const [overCell,setOverCell]=useState(null);
   const ws=getWeekStart(week1Start,selWeek);
@@ -724,7 +776,23 @@ function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMan
     return m;
   },[appointments,selWeek,filterGroups,slots]);
 
-  const toggleSel=id=>setSel(l=>l.includes(id)?l.filter(x=>x!==id):[...l,id]);
+  const toggleSel=id=>{setSelWhat("");setSel(l=>l.includes(id)?l.filter(x=>x!==id):[...l,id]);};
+  // "Select a course": every course (and each of its sections) that has sessions, with how many.
+  const courseOptions=useMemo(()=>{
+    const n={}; Object.values(appointments).forEach(a=>{ if(!a?.courseId) return; n[a.courseId]=(n[a.courseId]||0)+1; if(a.sectionId) n[`${a.courseId}|${a.sectionId}`]=(n[`${a.courseId}|${a.sectionId}`]||0)+1; });
+    const out=[];
+    courses.filter(c=>n[c.id]).forEach(c=>{
+      out.push({value:c.id,label:`[${c.code}] ${c.name}`,hint:`${n[c.id]} sessions`});
+      sectionsOf(c).filter(x=>n[`${c.id}|${x.id}`]).forEach(x=>out.push({value:`${c.id}|${x.id}`,label:`[${c.code}] ${c.name} · ${x.name}`,hint:`${n[`${c.id}|${x.id}`]} sessions`}));
+    });
+    return out;
+  },[appointments,courses]);
+  const pickCourse=v=>{
+    if(!v) return;
+    const [cid,secId]=v.split("|"); const c=courses.find(x=>x.id===cid); const sc=secId&&sectionsOf(c).find(x=>x.id===secId);
+    setSel(sessionsOfCourse(state,cid,secId)); setSelWhat(`${c?.code||c?.name||"course"}${sc?` ${sc.name}`:""}`);
+  };
+  const moveLabel=selWhat?`all of ${selWhat}`:`${sel.length} session${sel.length===1?"":"s"}`;
   const visibleIds=Object.values(apptMap).flat().map(a=>a.id);
   const slotOrder=slots.map(x=>x.id);
   function startDrag(e,a) {
@@ -759,15 +827,17 @@ function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMan
         </div>
         <span style={{fontSize:14,color:"var(--muted)",fontFamily:"var(--mono)"}}>{fmt(ws)} to {fmt(addDays(ws,days.length-1))}</span>
         <div style={{flex:1}}/>
-        {canEdit&&<Btn variant={selectMode?"accent":"outline"} onClick={()=>{setSelectMode(v=>!v);setSel([]);}} aria-pressed={selectMode}>{selectMode?"Done selecting":"Select"}</Btn>}
+        {canEdit&&<Btn variant={selectMode?"accent":"outline"} onClick={()=>{setSelectMode(v=>!v);setSel([]);setSelWhat("");}} aria-pressed={selectMode}>{selectMode?"Done selecting":"Select"}</Btn>}
+        {moveOpen&&sel.length>0&&<MoveSelectedModal state={state} ids={sel} what={moveLabel} days={days} onMove={onMove} onClose={()=>setMoveOpen(false)}/>}
         <GroupPicker groups={state.groups} value={filterGroups} onChange={setFilterGroups} compact noneLabel="All groups" placeholder="All groups" style={{width:260,maxWidth:"100%"}}/>
         <ExportDropdown state={state} filterGroups={filterGroups}/>
       </div>
       {selectMode&&(
         <div className="no-print" role="toolbar" aria-label="Selected sessions" style={{padding:"8px 16px",borderBottom:"1px solid var(--border)",background:"var(--accent-soft)",display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",flexShrink:0}}>
           <b style={{fontSize:14}}>{sel.length} selected</b>
-          <Btn variant="outline" size="xs" onClick={()=>setSel(visibleIds)}>All in this week</Btn>
-          <Btn variant="outline" size="xs" onClick={()=>setSel([])} disabled={!sel.length}>Clear</Btn>
+          <Btn variant="outline" size="xs" onClick={()=>{setSelWhat("");setSel(visibleIds);}}>All in this week</Btn>
+          <SearchSelect value="" onChange={pickCourse} placeholder="All of a course…" label="Select every session of a course" options={courseOptions} style={{width:240}}/>
+          <Btn variant="outline" size="xs" onClick={()=>{setSelWhat("");setSel([]);}} disabled={!sel.length}>Clear</Btn>
           <span style={{width:1,height:20,background:"var(--border2)"}}/>
           <Btn variant="outline" size="xs" disabled={!sel.length} onClick={()=>onMove(shiftMoves(state,sel,{days:-1}),`${sel.length} sessions`)}>Day ‹</Btn>
           <Btn variant="outline" size="xs" disabled={!sel.length} onClick={()=>onMove(shiftMoves(state,sel,{days:1}),`${sel.length} sessions`)}>Day ›</Btn>
@@ -777,6 +847,7 @@ function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMan
             <option value="">Move to week…</option>
             {WEEKS.map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
           </select>
+          <Btn variant="accent" size="xs" disabled={!sel.length} onClick={()=>setMoveOpen(true)}>Move to day, time or room…</Btn>
           <div style={{flex:1}}/>
           <Btn variant="danger" size="xs" disabled={!sel.length} onClick={async()=>{if(await onDeleteMany(sel))setSel([]);}}><Icon name="trash" size={14}/> Delete</Btn>
         </div>
@@ -2452,11 +2523,11 @@ function Builder() {
     setModal(null);
   }
 
-  async function moveSessions(moves, what) {
+  async function moveSessions(moves, what, { confirmed = false } = {}) {
     const cur = stateRef.current;
     const plan = planMoves(cur, moves, { maxDay: Object.values(cur.appointments || {}).some(a => a && a.dayIdx >= 5) ? 5 : 4 });
     if (!plan.moved.length) { toast.push(plan.blocked.length ? `Nothing moved: ${plan.blocked[0].reason}` : "Nothing to move", "warn"); return; }
-    if (plan.newClashes > 0 && !await askConfirm({ title: "This creates new clashes", message: `Moving ${what} causes ${plan.newClashes} new clash${plan.newClashes === 1 ? "" : "es"}.`, detail: "You can undo the move, and fix the clashes from the Conflicts tab.", confirmLabel: "Move anyway", danger: false })) return;
+    if (plan.newClashes > 0 && !confirmed && !await askConfirm({ title: "This creates new clashes", message: `Moving ${what} causes ${plan.newClashes} new clash${plan.newClashes === 1 ? "" : "es"}.`, detail: "You can undo the move, and fix the clashes from the Conflicts tab.", confirmLabel: "Move anyway", danger: false })) return;
     setState(s => ({ ...s, appointments: { ...s.appointments, ...Object.fromEntries(plan.moved.map(id => [id, plan.appointments[id]])) },
       changelog: [...s.changelog.slice(-199), { at: Date.now(), action: "Sessions moved", detail: `${what}${plan.moved.length > 1 ? ` (${plan.moved.length})` : ""}` }] }), "moved sessions", what);
     toast.push(`Moved ${plan.moved.length} session${plan.moved.length === 1 ? "" : "s"}${plan.blocked.length ? `; ${plan.blocked.length} couldn't move (${plan.blocked[0].reason})` : ""}. You can undo it.`, plan.blocked.length ? "warn" : "ok");

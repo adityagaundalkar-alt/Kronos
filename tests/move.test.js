@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planMoves, shiftMoves } from "../src/move.js";
+import { planMoves, shiftMoves, sessionsOfCourse, setMoves } from "../src/move.js";
 
 const slots = [{ id: "am", label: "a", short: "Morning" }, { id: "pm", label: "b", short: "Afternoon" }];
 const A = (id, o = {}) => ({ id, weekNum: 1, dayIdx: 0, timeId: "am", courseId: id, courseName: id, groupIds: [], instructorId: "", roomId: "", ...o });
@@ -38,5 +38,31 @@ describe("planMoves", () => {
     expect(r.appointments.a.weekNum).toBe(2);
     expect(r.appointments.b.weekNum).toBe(2);
     expect(r.appointments.b.dayIdx).toBe(3);
+  });
+});
+
+describe("moving a whole course", () => {
+  it("finds every session of a course, or of one section, in date order", () => {
+    const s = st([A("x2", { courseId: "c", weekNum: 2 }), A("x1", { courseId: "c", weekNum: 1, sectionId: "s1" }), A("y", { courseId: "d" })]);
+    expect(sessionsOfCourse(s, "c")).toEqual(["x1", "x2"]);
+    expect(sessionsOfCourse(s, "c", "s1")).toEqual(["x1"]);
+  });
+  it("puts each session on the new day, slot and room in its own week", () => {
+    const s = st([A("a", { weekNum: 1 }), A("b", { weekNum: 3, dayIdx: 2 })], { rooms: [{ id: "r1" }] });
+    const r = planMoves(s, setMoves(["a", "b"], { dayIdx: 4, timeId: "pm", roomId: "r1" }));
+    expect(r.moved).toEqual(["a", "b"]);
+    expect(r.appointments.a).toMatchObject({ weekNum: 1, dayIdx: 4, timeId: "pm", roomId: "r1" });
+    expect(r.appointments.b).toMatchObject({ weekNum: 3, dayIdx: 4, timeId: "pm", roomId: "r1" });
+  });
+  it("can change only the room, and blocks unknown rooms", () => {
+    const s = st([A("a")], { rooms: [{ id: "r1" }] });
+    const r = planMoves(s, setMoves(["a"], { roomId: "r1" }));
+    expect(r.appointments.a).toMatchObject({ dayIdx: 0, timeId: "am", roomId: "r1" });
+    expect(planMoves(s, setMoves(["a"], { roomId: "nope" })).blocked[0].reason).toMatch(/room/);
+    expect(planMoves(s, setMoves(["a"], { roomId: "" })).moved).toEqual([]); // already TBD
+  });
+  it("counts room clashes the new room would create", () => {
+    const s = st([A("a", { courseId: "c" }), A("b", { courseId: "d", dayIdx: 0, roomId: "r1" })], { rooms: [{ id: "r1" }] });
+    expect(planMoves(s, setMoves(["a"], { roomId: "r1" })).newClashes).toBe(1);
   });
 });
