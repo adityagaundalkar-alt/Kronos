@@ -108,6 +108,9 @@ describe("Excel export", () => {
     expect(ws.getCell("D1").fill.fgColor.argb).toBe("FFED7D31");
     const g = new Map([["a", { name: "C4 CS" }], ["b", { name: "C4 IBM" }]]);
     expect(programmeOf({ courseCode: "135-303", courseId: "x" })).toBe("business");
+    expect(programmeOf({ courseCode: "128-104", courseId: "x" })).toBe("gened");
+    expect(programmeOf({ courseCode: "BUS3SSP", courseId: "x", groupIds: ["a"] }, g)).toBe("business");
+    expect(programmeOf({ courseCode: "128-105", courseId: "x" })).toBe("cs");
     expect(programmeOf({ courseCode: "MKT1", courseId: "x", groupIds: ["b"] }, g)).toBe("business");
     expect(programmeOf({ courseCode: "ENG", courseId: "x", groupIds: ["a", "b"] }, g)).toBe("gened");
     expect(programmeOf({ courseCode: "ENG", courseId: "x", groupIds: [] }, g)).toBe("");
