@@ -2186,19 +2186,29 @@ function ChangelogTab({log,versions,canEdit,onRestore,termName}) {
 // ═══════════════════════════════════════════════════════════════════
 function SettingsTab({state,setState,toast}) {
   const {settings,week1Start,slots}=state;
-  const [form,setForm]=useState({...settings,week1Start,slots:[...slots]});
+  const [form,setForm]=useState({...settings,week1Start});
 
   function save() {
     setState(s=>({...s,settings:{institution:form.institution,semester:form.semester,logo:form.logo},
-      week1Start:form.week1Start,slots:form.slots}));
+      week1Start:form.week1Start}));
     toast("Settings saved","ok");
   }
 
+  // Time slots save as soon as they change (like holidays). They used to sit in the
+  // form until "Save Settings", so a removed slot came back after leaving the page.
   function addSlot() {
-    setForm(f=>({...f,slots:[...f.slots,{id:uid(),label:"",short:""}]}));
+    setState(s=>({...s,slots:[...s.slots,{id:uid(),label:"",short:""}]}),"added time slot");
   }
-  function removeSlot(id) {
-    setForm(f=>({...f,slots:f.slots.filter(s=>s.id!==id)}));
+  function updateSlot(id,key,val) {
+    setState(s=>({...s,slots:s.slots.map(sl=>sl.id===id?{...sl,[key]:val}:sl)}));
+  }
+  async function removeSlot(id) {
+    const sl=slots.find(x=>x.id===id);
+    const name=sl?.short||sl?.label||"This slot";
+    const used=Object.values(state.appointments||{}).filter(a=>a?.timeId===id).length;
+    if(used&&!await askConfirm({title:"Remove this time slot?",message:`${name} will be removed from the timetable.`,detail:`${used} scheduled session${used===1?"":"s"} use this slot and won't show on the grid until moved to another slot. You can undo it afterwards.`,confirmLabel:"Remove slot"})) return;
+    setState(s=>({...s,slots:s.slots.filter(x=>x.id!==id)}),"removed time slot",name);
+    toast(`${name} removed`,"ok");
   }
 
   function addHoliday() {
@@ -2271,13 +2281,13 @@ function SettingsTab({state,setState,toast}) {
           </div>
           <Btn variant="outline" size="xs" onClick={addSlot}>+ Add Slot</Btn>
         </div>
-        {form.slots.map((s,i)=>(
+        {slots.map(s=>(
           <div key={s.id} style={{display:"flex",gap:8,marginBottom:8,alignItems:"center"}}>
-            <input value={s.short} placeholder="Label (e.g. Morning)"
-              onChange={e=>setForm(f=>({...f,slots:f.slots.map((sl,j)=>j===i?{...sl,short:e.target.value}:sl)}))}
+            <input value={s.short||""} placeholder="Label (e.g. Morning)"
+              onChange={e=>updateSlot(s.id,"short",e.target.value)}
               style={{width:110}}/>
-            <input value={s.label} placeholder="Time (e.g. 09:00 – 12:00)"
-              onChange={e=>setForm(f=>({...f,slots:f.slots.map((sl,j)=>j===i?{...sl,label:e.target.value}:sl)}))}/>
+            <input value={s.label||""} placeholder="Time (e.g. 09:00 – 12:00)"
+              onChange={e=>updateSlot(s.id,"label",e.target.value)}/>
             <Btn variant="danger" size="xs" onClick={()=>removeSlot(s.id)}>Remove</Btn>
           </div>
         ))}
