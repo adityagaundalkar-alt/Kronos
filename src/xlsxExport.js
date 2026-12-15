@@ -30,8 +30,14 @@ export const PROGRAMME_LABELS = { cs: "CS classes", business: "Business classes"
  * The course code decides first, as in the sample (117-… gen-ed, 125-/128-… CS, 130- to 139-… business); otherwise its
  * student groups: only CS groups → CS, only IBM/business groups → business, both → gen-ed.
  */
+// Courses whose code alone would put them in the wrong programme.
+const PROGRAMME_BY_CODE = { "128-104": "gened" }; // Contemporary Business Practices is gen-ed despite its 128- code
+
 export function programmeOf(a, groupById = new Map()) {
   const code = String(a?.courseCode || "").trim();
+  const key = code.toUpperCase().replace(/\s+/g, "");
+  if (PROGRAMME_BY_CODE[key]) return PROGRAMME_BY_CODE[key];
+  if (/^BUS/.test(key)) return "business"; // e.g. BUS3SSP
   const m = /^(\d{3})\s*-/.exec(code);
   if (m) {
     const p = Number(m[1]);
