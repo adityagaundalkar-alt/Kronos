@@ -28,6 +28,7 @@ import Icon from "./ui/Icon.jsx";
 import AvailabilityGrid from "./features/AvailabilityGrid.jsx";
 import { CommentsPanel, CommentsTab } from "./features/Comments.jsx";
 import AutoScheduleTab from "./features/AutoSchedule.jsx";
+import CohortCourses from "./features/CohortCourses.jsx";
 import { downloadTimetableXlsx } from "./xlsxExport.js";
 import { useCollaboration } from "./collab/useCollaboration.js";
 import { CollabModal, ShareModal, RoomBar, AdminKeepBanner, AccessLostModal, ActivityFeed, RolePill } from "./collab/CollabUI.jsx";
@@ -2719,6 +2720,7 @@ function Builder() {
           <main className="view" id="main">
             {tab === "schedule" && <ScheduleTab state={state} onApptClick={handleApptClick} onCellClick={handleCellClick} conflicts={openConflicts} onMove={moveSessions} onDeleteMany={deleteSessions} />}
             {tab === "dashboard" && <DashboardTab state={state} conflicts={openConflicts} />}
+            {tab === "cohorts" && <CohortCourses state={state} />}
             {tab === "autoschedule" && canEdit && <AutoScheduleTab state={state} setState={setState} toast={toast.push} />}
             {tab === "plan" && <CoursePlan state={state} setState={setState} canEdit={canEdit} toast={toast.push} onApptClick={handleApptClick} />}
             {tab === "courses" && canEdit && <CoursesTab state={state} setState={setState} toast={toast.push} />}
