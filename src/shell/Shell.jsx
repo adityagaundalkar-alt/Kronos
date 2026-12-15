@@ -5,6 +5,7 @@ import Icon from "../ui/Icon.jsx";
 export const VIEWS = [
   { id: "schedule",     icon: "schedule",  label: "Schedule",      group: "plan" },
   { id: "dashboard",    icon: "dashboard", label: "Overview",      group: "plan" },
+  { id: "cohorts",      icon: "people",    label: "Cohort courses", group: "plan", sub: "Which cohorts take which courses this term" },
   { id: "autoschedule", icon: "wand",      label: "Auto-schedule", group: "plan", need: "edit", sub: "Find clash-free times for whole courses at once" },
   { id: "plan",         icon: "check",     label: "Course plan",   group: "plan", sub: "Does every course have all its lectures?" },
   { id: "courses",      icon: "courses",   label: "Courses",       group: "data", need: "edit" },
