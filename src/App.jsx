@@ -14,7 +14,8 @@ import useVersions from "./collab/useVersions.js";
 import { stateFromVersion } from "./versions.js";
 import { planMoves, shiftMoves, sessionsOfCourse, setMoves } from "./move.js";
 import { planRepeat } from "./repeat.js";
-import { suggestFixes } from "./fixes.js";
+import ConflictsTab from "./features/Conflicts.jsx";
+import { groupClashes } from "./conflictReport.js";
 import { askConfirm, ConfirmProvider } from "./ui/Confirm.jsx";
 import { buildGroupTree } from "./groups.js";
 import { sectionsOf, blankSection, sectionId } from "./sections.js";
@@ -376,7 +377,7 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
 // ═══════════════════════════════════════════════════════════════════
 //  CHIP (appointment cell)
 // ═══════════════════════════════════════════════════════════════════
-function ApptChip({appt,courses,instructors,rooms,onClick,conflicts=[],selectable=false,selected=false,draggable=false,onDragStart,onDragEnd}) {
+function ApptChip({appt,courses,instructors,rooms,onClick,conflicts=[],selectable=false,selected=false,draggable=false,onDragStart,onDragEnd,flash=false}) {
   const pal=getPalette(appt.courseId,courses);
   const hasConflict=(conflicts||[]).some(c=>c&&c.a&&c.b&&(c.a.id===appt.id||c.b.id===appt.id));
   const instr=instructors.find(x=>x.id===appt.instructorId);
@@ -385,7 +386,7 @@ function ApptChip({appt,courses,instructors,rooms,onClick,conflicts=[],selectabl
   const openComments=useContext(CollabCtx).comments.open[appt.id]||0;
   const label=`${appt.courseCode} ${appt.courseName}${instr?`, ${instr.name}`:""}${room?`, ${room.name}`:""}${hasConflict?", has a clash":""}${appt.locked?", pinned":""}${openComments?`, ${openComments} open comment${openComments>1?"s":""}`:""}`;
   return (
-    <button type="button" className={`session${hasConflict?" clash":""}`} onClick={e=>{e.stopPropagation();onClick(appt);}}
+    <button type="button" className={`session${hasConflict?" clash":""}${flash?" flash":""}`} onClick={e=>{e.stopPropagation();onClick(appt);}}
       aria-label={label} aria-pressed={selectable?selected:undefined}
       draggable={draggable||undefined} onDragStart={draggable?e=>onDragStart?.(e,appt):undefined} onDragEnd={draggable?onDragEnd:undefined}
       title={editors.length?`Being edited by ${editors.map(e=>e.name).join(", ")}`:undefined}
@@ -746,12 +747,15 @@ function MoveSelectedModal({state,ids,what,days,onMove,onClose}) {
   );
 }
 
-function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMany}) {
+function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMany,focus}) {
   const {appointments,courses,instructors,rooms,week1Start,holidays,slots}=state;
   const {canEdit}=useContext(CollabCtx);
   const isPhone=useMedia("(max-width: 760px)");
   const [filterGroups,setFilterGroups]=useState([]);
-  const [selWeek,setSelWeek]=useState(1);
+  const [selWeek,setSelWeek]=useState(focus?.weekNum??1);
+  // "Show in Schedule" from the Conflicts tab: open that week, clear the group filter, and highlight the sessions for a moment.
+  const [flash,setFlash]=useState([]);
+  useEffect(()=>{ if(!focus) return; setSelWeek(focus.weekNum); setFilterGroups([]); setFlash(focus.ids||[]); const t=setTimeout(()=>setFlash([]),4000); return ()=>clearTimeout(t); },[focus]);
   const [selectMode,setSelectMode]=useState(false);
   const [sel,setSel]=useState([]);
   const [selWhat,setSelWhat]=useState(""); // the course picked with "Select a course", so the move can be named after it
@@ -808,7 +812,7 @@ function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMan
     const dDay=di-a.dayIdx, dSlot=slotOrder.indexOf(slotId)-slotOrder.indexOf(a.timeId), dWeek=selWeek-a.weekNum;
     onMove(ids.map(id=>{const x=appointments[id]; if(!x) return {id}; const si=slotOrder.indexOf(x.timeId)+dSlot; return {id,weekNum:x.weekNum+dWeek,dayIdx:x.dayIdx+dDay,timeId:slotOrder[si]??""};}),ids.length>1?`${ids.length} sessions`:(a.courseCode||a.courseName));
   }
-  const chip=a=><ApptChip key={a.id} appt={a} courses={courses} instructors={instructors} rooms={rooms} conflicts={conflicts}
+  const chip=a=><ApptChip key={a.id} appt={a} courses={courses} instructors={instructors} rooms={rooms} conflicts={conflicts} flash={flash.includes(a.id)}
     onClick={selectMode?(x=>toggleSel(x.id)):onApptClick} selectable={selectMode} selected={sel.includes(a.id)}
     draggable={canEdit&&!selectMode||canEdit&&selectMode&&sel.includes(a.id)} onDragStart={startDrag} onDragEnd={()=>{dragRef.current=null;setOverCell(null);}}/>;
   const addBtn=(di,slot,label)=>canEdit&&(
@@ -939,7 +943,7 @@ function DashboardTab({state,conflicts}) {
   const {appointments,instructors,courses,rooms,groups}=state;
   const apptList=Object.values(appointments);
   const totalSessions=apptList.length;
-  const conflictCount=conflicts.length;
+  const conflictCount=groupClashes(conflicts,state).length; // a clash that repeats every week counts once
   const scheduledWeeks=[...new Set(apptList.map(a=>a.weekNum))].length;
 
   // Sessions per course
@@ -1937,7 +1941,10 @@ function GroupsPanel({state,setState,toast}) {
 function InstructorTab({state,onApptClick}) {
   const {instructors,appointments,courses,rooms,groups,week1Start,slots}=state;
   const [selInstructor,setSelInstructor]=useState(instructors[0]?.id||"");
-  const [selWeek,setSelWeek]=useState(1);
+  const [selWeek,setSelWeek]=useState(focus?.weekNum??1);
+  // "Show in Schedule" from the Conflicts tab: open that week, clear the group filter, and highlight the sessions for a moment.
+  const [flash,setFlash]=useState([]);
+  useEffect(()=>{ if(!focus) return; setSelWeek(focus.weekNum); setFilterGroups([]); setFlash(focus.ids||[]); const t=setTimeout(()=>setFlash([]),4000); return ()=>clearTimeout(t); },[focus]);
   const instr=instructors.find(x=>x.id===selInstructor);
   const days=DAYS.slice(0,Object.values(appointments).some(x=>x.dayIdx>=5)?DAYS.length:5);
 
@@ -2044,114 +2051,6 @@ function InstructorTab({state,onApptClick}) {
           </tbody>
         </table>
       </div>
-    </div>
-  );
-}
-
-// ═══════════════════════════════════════════════════════════════════
-//  CONFLICTS TAB
-// ═══════════════════════════════════════════════════════════════════
-function ConflictsTab({conflicts,state,onApptClick,onFix}) {
-  const {instructors,rooms,courses,slots}=state;
-  const [fixKey,setFixKey]=useState(null);
-  const [fixWho,setFixWho]=useState(0);
-  if(!conflicts.length) return (
-    <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",
-      flex:1,minHeight:0,gap:12}}>
-      <div style={{color:"var(--accent)"}}><Icon name="check" size={32}/></div>
-      <div style={{fontSize:14,fontWeight:600,color:"var(--accent)"}}>No conflicts detected</div>
-      <div style={{fontSize:12.5,color:"var(--muted)"}}>Your schedule is clean and conflict-free</div>
-    </div>
-  );
-
-  const grouped={instructor:[],room:[],group:[]};
-  const open=conflicts.filter(c=>!c.overridden), resolved=conflicts.filter(c=>c.overridden);
-  open.forEach(c=>{ if(grouped[c.type]) grouped[c.type].push(c); });
-  const typeLabel={instructor:"Instructor clashes",room:"Room clashes",group:"Group clashes"};
-  const typeColor={instructor:"var(--danger)",room:"var(--warn)",group:"var(--accent2)"};
-
-  const renderCard=(c,i)=>{
-            const weekLabel=WEEKS.find(w=>w.n===c.a.weekNum)?.label||`Week ${c.a.weekNum}`;
-            const dayLabel=DAYS_FULL[c.a.dayIdx];
-            const slotLabel=slots.find(x=>x.id===c.a.timeId)?.short||c.a.timeId;
-            return (
-              <div key={i} style={{background:"var(--bg2)",border:`1px solid ${c.overridden?"var(--border2)":"var(--danger-line)"}`,opacity:c.overridden?.85:1,
-                borderRadius:"var(--r2)",padding:"10px 12px",marginBottom:8}}>
-                <div style={{fontSize:11.5,color:"var(--muted)",marginBottom:6,fontFamily:"var(--mono)"}}>
-                  {weekLabel} · {dayLabel} · {slotLabel}
-                  {c.overridden&&<span style={{marginLeft:8,color:"var(--accent)",fontWeight:700}}>✓ Overridden · {typeLabel[c.type].replace(" clashes","").toLowerCase()} clash accepted</span>}
-                </div>
-                <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-                  {[c.a,c.b].map((appt,j)=>{
-                    const pal=getPalette(appt.courseId,courses);
-                    return (
-                      <div key={j} onClick={()=>onApptClick(appt)}
-                        style={{flex:1,minWidth:140,background:pal.bg,border:`1px solid ${pal.border}`,
-                          borderRadius:"var(--r)",padding:"7px 10px",cursor:"pointer"}}>
-                        <div style={{fontSize:11,fontFamily:"var(--mono)",color:pal.accent,fontWeight:600,marginBottom:2}}>
-                          {appt.courseCode}{appt.section?` §${appt.section}`:""}
-                        </div>
-                        <div style={{fontSize:12.5,color:pal.accent}}>{appt.courseName}</div>
-                        <div style={{fontSize:11,color:"var(--muted)",fontFamily:"var(--mono)",marginTop:2}}>{timeLabel(appt,slots)}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-                {!c.overridden&&onFix&&(()=>{
-                  const key=`${c.a.id}|${c.b.id}|${c.type}`, open=fixKey===key;
-                  const who=[c.a,c.b][fixWho]||c.a;
-                  const fixes=open?suggestFixes(state,who):null;
-                  const list=fixes?(c.type==="room"?[...fixes.rooms,...fixes.moves]:fixes.moves):[];
-                  return (
-                    <div style={{marginTop:8}}>
-                      <Btn variant="outline" size="xs" onClick={()=>{setFixKey(open?null:key);setFixWho(0);}} aria-expanded={open}>{open?"Hide suggestions":"Suggest a fix"}</Btn>
-                      {open&&(
-                        <div style={{marginTop:8,padding:10,border:"1px solid var(--border2)",borderRadius:"var(--r)",background:"var(--bg3)"}}>
-                          <div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:8,alignItems:"center",fontSize:13}}>
-                            <span style={{color:"var(--muted)"}}>Move</span>
-                            {[c.a,c.b].map((x,k)=><button key={k} type="button" className={`btn xs ${fixWho===k?"accent":"outline"}`} onClick={()=>setFixWho(k)}>{x.courseCode||x.courseName}{x.section?` §${x.section}`:""}</button>)}
-                          </div>
-                          {list.length===0&&<div style={{fontSize:13,color:"var(--muted)"}}>Nothing in this week fits without a new clash. Try the other session, or move it to another week from the session editor.</div>}
-                          {list.map((f,k)=>(
-                            <div key={k} style={{display:"flex",alignItems:"center",gap:8,padding:"5px 0",borderTop:k?"1px solid var(--border)":"none"}}>
-                              <span style={{fontSize:13,flex:1}}>{f.kind==="room"?"Use room ":"Move to "}<b>{f.label}</b></span>
-                              <Btn variant="primary" size="xs" onClick={()=>{onFix(who.id,f.changes,f.kind==="room"?`room ${f.label}`:f.label);setFixKey(null);}}>Apply</Btn>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-            );
-          };
-
-  return (
-    <div style={{padding:16,overflowY:"auto",minHeight:0,WebkitOverflowScrolling:"touch",overscrollBehavior:"contain",height:"100%"}}>
-      <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:16}}>
-        <div style={{fontSize:14,fontWeight:700}}>All conflicts</div>
-        {open.length>0?<Badge color="red">{open.length} unresolved</Badge>:<Badge color="green">All resolved</Badge>}
-        {resolved.length>0&&<Badge color="muted">{resolved.length} overridden</Badge>}
-      </div>
-      {Object.entries(grouped).filter(([,v])=>v.length).map(([type,items])=>(
-        <div key={type} style={{marginBottom:16}}>
-          <div style={{fontSize:13,fontWeight:700,
-            color:typeColor[type]||"var(--muted)",marginBottom:8,display:"flex",alignItems:"center",gap:6}}>
-            <span style={{width:6,height:6,borderRadius:"50%",background:typeColor[type],display:"inline-block"}}/>
-            {typeLabel[type]} ({items.length})
-          </div>
-          {items.map(renderCard)}
-        </div>
-      ))}
-      {resolved.length>0&&(
-        <div style={{marginBottom:16}}>
-          <div style={{fontSize:13,fontWeight:700,color:"var(--accent)",marginBottom:8,display:"flex",alignItems:"center",gap:6}}>
-            <Icon name="check" size={14}/>Resolved by override ({resolved.length})
-          </div>
-          {resolved.map(renderCard)}
-        </div>
-      )}
     </div>
   );
 }
@@ -2481,6 +2380,8 @@ function Builder() {
 
   const conflicts = useMemo(() => getAllConflicts(state.appointments || {}, state.slots), [state.appointments, state.slots]);
   const openConflicts = useMemo(() => conflicts.filter(c => !c.overridden), [conflicts]);
+  const openClashSeries = useMemo(() => groupClashes(openConflicts, state).length, [openConflicts, state]); // a clash that repeats every week counts once
+  const [scheduleFocus, setScheduleFocus] = useState(null);
   const planShort = useMemo(() => buildPlan(state).rows.filter(r => r.missing > 0).length, [state]);
 
   // Signing in or out changes our database identity; room access is tied to it, so join again with the same code.
@@ -2543,13 +2444,25 @@ function Builder() {
     toast.push(`${ids.length} session${ids.length === 1 ? "" : "s"} deleted`, "warn");
     return true;
   }
-  function handleFix(id, changes, label) {
-    const appt = stateRef.current.appointments[id];
-    if (!appt) return;
-    setState(s => { const next = { ...s.appointments[id], ...changes }; Object.keys(next).forEach(k => next[k] === undefined && delete next[k]);
-      return { ...s, appointments: { ...s.appointments, [id]: next }, changelog: [...s.changelog.slice(-199), { at: Date.now(), action: "Clash fixed", detail: `${appt.courseCode || appt.courseName} → ${label}` }] };
-    }, "fixed clash", appt.courseCode || appt.courseName);
-    toast.push(`Moved ${appt.courseCode || appt.courseName} to ${label}. You can undo it.`, "ok");
+  // Apply a suggested fix to one session or a whole series (each session keeps its own week unless the fix names one).
+  function handleFix(ids, changes, label) {
+    const list = [].concat(ids).filter(id => stateRef.current.appointments[id]);
+    if (!list.length) return;
+    const appt = stateRef.current.appointments[list[0]];
+    const what = `${appt.courseCode || appt.courseName}${list.length > 1 ? ` (${list.length} sessions)` : ""}`;
+    setState(s => {
+      const apps = { ...s.appointments };
+      list.forEach(id => { const next = { ...apps[id], ...changes }; Object.keys(next).forEach(k => next[k] === undefined && delete next[k]); apps[id] = next; });
+      return { ...s, appointments: apps, changelog: [...s.changelog.slice(-199), { at: Date.now(), action: "Clash fixed", detail: `${what} → ${label}` }] };
+    }, "fixed clash", what);
+    toast.push(`Moved ${what} to ${label}. You can undo it.`, "ok");
+  }
+  function handleRules(rules) {
+    setState(s => ({ ...s, settings: { ...s.settings, rules } }), "changed term rules", "teaching days and times");
+  }
+  function showInSchedule(weekNum, ids) {
+    setScheduleFocus({ weekNum, ids, at: Date.now() });
+    setTab("schedule");
   }
   function handleApptDelete(id) {
     const appt = stateRef.current.appointments[id];
@@ -2675,7 +2588,7 @@ function Builder() {
     </>
   );
 
-  const conflictCount = openConflicts.length;
+  const conflictCount = openClashSeries;
   const openComments = Object.values(collab.comments.open || {}).reduce((a, b) => a + b, 0);
   const counts = { conflicts: conflictCount, comments: openComments, plan: planShort };
   const current = VIEWS.find(v => v.id === tab) || VIEWS[0];
@@ -2718,7 +2631,7 @@ function Builder() {
           )}
           {session && session.role === "admin" && !session.legacy && !user && !session.archived && <AdminKeepBanner session={session} onSignIn={handleSignIn} />}
           <main className="view" id="main">
-            {tab === "schedule" && <ScheduleTab state={state} onApptClick={handleApptClick} onCellClick={handleCellClick} conflicts={openConflicts} onMove={moveSessions} onDeleteMany={deleteSessions} />}
+            {tab === "schedule" && <ScheduleTab state={state} onApptClick={handleApptClick} onCellClick={handleCellClick} conflicts={openConflicts} onMove={moveSessions} onDeleteMany={deleteSessions} focus={scheduleFocus} />}
             {tab === "dashboard" && <DashboardTab state={state} conflicts={openConflicts} />}
             {tab === "cohorts" && <CohortCourses state={state} />}
             {tab === "autoschedule" && canEdit && <AutoScheduleTab state={state} setState={setState} toast={toast.push} />}
@@ -2726,7 +2639,7 @@ function Builder() {
             {tab === "courses" && canEdit && <CoursesTab state={state} setState={setState} toast={toast.push} />}
             {tab === "assets" && canEdit && <AssetsTab state={state} setState={setState} toast={toast.push} />}
             {tab === "instructor" && <InstructorTab state={state} onApptClick={handleApptClick} />}
-            {tab === "conflicts" && <ConflictsTab conflicts={conflicts} state={state} onApptClick={handleApptClick} onFix={canEdit ? handleFix : null} />}
+            {tab === "conflicts" && <ConflictsTab conflicts={conflicts} state={state} onApptClick={handleApptClick} onFix={canEdit ? handleFix : null} onShow={showInSchedule} onRules={canEdit ? handleRules : null} onOpenPlan={views.some(v => v.id === "plan") ? () => setTab("plan") : null} />}
             {tab === "comments" && session && <CommentsTab state={state} onOpenAppt={ref => { const id = typeof ref === "string" ? ref : ref?.id; const a = (id && state.appointments[id]) || (typeof ref === "object" ? ref : null); if (a) setModal({ appt: a }); else toast.push("That session no longer exists", "warn"); }} />}
             {tab === "changelog" && canEdit && <ChangelogTab log={state.changelog} versions={versionsApi} canEdit={canEdit} onRestore={restoreVersion} termName={state.settings.semester} />}
             {tab === "settings" && canEdit && <SettingsTab state={state} setState={setState} toast={toast.push} />}
