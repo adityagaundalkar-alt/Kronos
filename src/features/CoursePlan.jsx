@@ -2,7 +2,7 @@
 // ones could go, and whether the pace through the term is even.
 import { useMemo, useState } from "react";
 import { buildPlan, suggestPlacements, planStarted, sessionLabel, outOfOrder, renumber, numberKey, sessionAt, unitDefaults, DEFAULT_TARGET } from "../plan.js";
-import { DAYS, WEEKS, getPalette, uid } from "../constants.js";
+import { DAYS, WEEKS, getPalette, uid, termWeekCount } from "../constants.js";
 import { Btn, Segmented, EmptyState } from "../ui/kit.jsx";
 import Icon from "../ui/Icon.jsx";
 
@@ -169,7 +169,7 @@ function PlanRow({ row, state, canEdit, open, onToggle, stale, onRenumber, onTar
         </span>
         <span style={{ display: "flex", gap: 6, alignItems: "center", justifyContent: "flex-end", flex: "0 0 190px" }}>
           {status}
-          {pace.issues > 0 && <span className="pill warn" title="Gaps, crowded weeks or lectures on holidays">Pace</span>}
+          {pace.issues > 0 && <span className="pill warn" title="Gaps, crowded weeks, lectures on holidays or after the last week">Pace</span>}
           <Icon name={open ? "up" : "down"} size={16} style={{ color: "var(--muted)" }} />
         </span>
       </button>
@@ -213,6 +213,7 @@ function RowDetails({ row, state, canEdit, stale, onRenumber, onTarget, onAdd, o
             {pace.gaps.length > 0 && <li>No lecture in {weeksText(pace.gaps)}.</li>}
             {pace.crowded.map(c => <li key={c.weekNum}>{c.count} lectures in {weekShort(c.weekNum)}.</li>)}
             {pace.onHoliday.map(({ a, name }) => <li key={a.id}>{sessionLabel(a) || "A lecture"} is on {name} ({weekShort(a.weekNum)} {DAYS[a.dayIdx]}).</li>)}
+            {pace.afterTerm.length > 0 && <li>{pace.afterTerm.length === 1 ? `${sessionLabel(pace.afterTerm[0]) || "A lecture"} is` : `${pace.afterTerm.length} lectures are`} after the term's last week (W{termWeekCount(state)}): {weeksText([...new Set(pace.afterTerm.map(a => a.weekNum))])}.</li>}
           </ul>
         </>
       )}

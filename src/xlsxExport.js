@@ -6,7 +6,7 @@
 //   • Change Tracker (the term's change log)
 // `buildTimetableWorkbook` is pure apart from the ExcelJS instance it is given, so it runs in tests;
 // `downloadTimetableXlsx` loads ExcelJS on demand (it is large) and saves the file.
-import { WEEKS, DAYS_FULL } from "./constants.js";
+import { termWeeks, DAYS_FULL } from "./constants.js";
 import { iso, slotDate } from "./dates.js";
 import { startKey, customLabel, apptRange, fromMinutes } from "./timeslots.js";
 import { byTimeline, isExtra } from "./plan.js";
@@ -111,14 +111,16 @@ export function exportModel(state) {
     const sec = sectionsOf(course).find(x => x.id === a.sectionId);
     return idList(sec?.groupIds).length ? idList(sec.groupIds) : idList(course?.defaultGroupIds);
   };
+  // The term's weeks (settings.weeks, 16 by default), plus any later week that still has sessions, so nothing is left out.
+  const termWeekList = termWeeks(s);
   const appts = Object.values(s.appointments || {})
-    .filter(a => a && slotIds.has(a.timeId) && a.dayIdx >= 0 && a.dayIdx < DAY_COUNT && WEEKS.some(w => w.n === a.weekNum))
+    .filter(a => a && slotIds.has(a.timeId) && a.dayIdx >= 0 && a.dayIdx < DAY_COUNT && termWeekList.some(w => w.n === a.weekNum))
     .map(a => ({ ...a, groupIds: groupsOf(a) }))
     .sort(byTimeline(slots));
   const roomKey = a => (a.roomId && roomById.has(a.roomId) ? a.roomId : NO_ROOM);
   const columns = rooms.map(r => ({ key: r.id, label: Number(r.capacity) > 0 ? `${r.name} (${r.capacity})` : r.name, name: r.name }));
   if (!columns.length || appts.some(a => roomKey(a) === NO_ROOM)) columns.push({ key: NO_ROOM, label: "No room yet", name: "" });
-  const weeks = WEEKS.filter(w => w.n > 0 || appts.some(a => a.weekNum === 0));
+  const weeks = termWeekList.filter(w => w.n > 0 || appts.some(a => a.weekNum === 0));
   const holidays = new Map((s.holidays || []).filter(h => h && h.date).map(h => [h.date, h.name || "Holiday"]));
   const groupNames = a => (a.groupIds || []).map(id => groupById.get(id)?.name).filter(Boolean).join(", ");
   const instructorOf = a => instrById.get(a.instructorId)?.name || "";

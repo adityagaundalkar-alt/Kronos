@@ -1,10 +1,30 @@
 // Shared constants and tiny helpers used across the app.
 export const DAYS      = ["Mon","Tue","Wed","Thu","Fri","Sat"]; // Saturday is shown only when something is scheduled on it
 export const DAYS_FULL = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
-export const WEEKS     = [
-  { n:0,  label:"Orientation", short:"ORI" },
-  ...Array.from({length:16},(_,i)=>({ n:i+1, label:`Week ${i+1}`, short:`W${i+1}` })),
-];
+// Weeks in a term: settings.weeks (1–MAX_WEEKS), 16 when unset. Week 0 is orientation, the week before week 1.
+export const DEFAULT_WEEKS = 16;
+export const MAX_WEEKS = 30;
+/** How many teaching weeks this term has (settings.weeks, or 16). */
+export function termWeekCount(state) {
+  const n = Math.round(Number(state?.settings?.weeks));
+  return n >= 1 ? Math.min(n, MAX_WEEKS) : DEFAULT_WEEKS;
+}
+/** Week numbers 1..n of the term. */
+export const teachingWeeks = n => Array.from({ length: n }, (_, i) => i + 1);
+const weekEntry = (n, outside) => n === 0 ? { n:0, label:"Orientation", short:"ORI" }
+  : { n, label: outside ? `Week ${n} (after term)` : `Week ${n}`, short:`W${n}`, ...(outside ? { outside:true } : {}) };
+/** Orientation plus weeks 1..n of the term, and any later week that still has sessions (marked `outside`). */
+export function termWeeks(state) {
+  const n = termWeekCount(state);
+  const later = new Set();
+  Object.values(state?.appointments || {}).forEach(a => { if (a && a.weekNum > n) later.add(a.weekNum); });
+  return [weekEntry(0), ...teachingWeeks(n).map(w => weekEntry(w)), ...[...later].sort((a, b) => a - b).map(w => weekEntry(w, true))];
+}
+/** "Orientation", "Week 3" … */
+export const weekLabel = n => weekEntry(n).label;
+export const weekShort = n => weekEntry(n).short;
+/** The default 16-week list, for code that has no term at hand. */
+export const WEEKS = [weekEntry(0), ...teachingWeeks(DEFAULT_WEEKS).map(w => weekEntry(w))];
 export const DEFAULT_SLOTS = [
   { id:"am", label:"09:00 – 12:00", short:"Morning"   },
   { id:"pm", label:"13:00 – 16:00", short:"Afternoon" },

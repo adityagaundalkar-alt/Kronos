@@ -3,7 +3,8 @@
 import { startKey } from "./timeslots.js";
 import { sectionsOf } from "./sections.js";
 import { iso, slotDate, parseISO } from "./dates.js";
-import { slotOptions, ALL_WEEKS } from "./scheduler.js";
+import { slotOptions } from "./scheduler.js";
+import { termWeekCount, teachingWeeks } from "./constants.js";
 
 export const DEFAULT_TARGET = 15;
 export const isExtra = a => a?.kind === "extra";
@@ -125,16 +126,20 @@ function holidayChecker(state) {
   return (w, d) => hol.get(iso(slotDate(w1, w, d))) || "";
 }
 
-/** Gaps (weeks with no lecture between the first and the last), crowded weeks (3 or more) and lectures on holidays. */
-export function paceOf(lectures, holidayOn) {
+/**
+ * Gaps (weeks with no lecture between the first and the last), crowded weeks (3 or more), lectures on holidays,
+ * and lectures after the term's last week (`lastWeek`, 16 unless the term sets another length).
+ */
+export function paceOf(lectures, holidayOn, lastWeek = 16) {
   const perWeek = new Map();
   lectures.forEach(a => perWeek.set(a.weekNum, (perWeek.get(a.weekNum) || 0) + 1));
-  const weeks = [...perWeek.keys()].filter(w => w >= 1).sort((a, b) => a - b);
+  const weeks = [...perWeek.keys()].filter(w => w >= 1 && w <= lastWeek).sort((a, b) => a - b);
   const gaps = [];
   if (weeks.length) for (let w = weeks[0]; w <= weeks[weeks.length - 1]; w++) if (!perWeek.has(w)) gaps.push(w);
   const crowded = [...perWeek.entries()].filter(([, n]) => n >= 3).map(([w, n]) => ({ weekNum: w, count: n })).sort((a, b) => a.weekNum - b.weekNum);
   const onHoliday = lectures.map(a => ({ a, name: holidayOn(a.weekNum, a.dayIdx) })).filter(x => x.name);
-  return { gaps, crowded, onHoliday, issues: gaps.length + crowded.length + onHoliday.length };
+  const afterTerm = lectures.filter(a => a.weekNum > lastWeek);
+  return { gaps, crowded, onHoliday, afterTerm, issues: gaps.length + crowded.length + onHoliday.length + afterTerm.length };
 }
 
 /**
@@ -144,6 +149,7 @@ export function paceOf(lectures, holidayOn) {
 export function buildPlan(state) {
   const cmp = byTimeline(state.slots);
   const holidayOn = holidayChecker(state);
+  const lastWeek = termWeekCount(state);
   const byCourse = new Map();
   Object.values(state.appointments || {}).forEach(a => { if (a && a.courseId) (byCourse.get(a.courseId) || byCourse.set(a.courseId, []).get(a.courseId)).push(a); });
   const rows = [];
@@ -162,7 +168,7 @@ export function buildPlan(state) {
         course, section: section || null, noSection: section === undefined,
         target, lectures, extras,
         missing: Math.max(0, target - lectures.length), over: Math.max(0, lectures.length - target),
-        pace: paceOf(lectures, holidayOn),
+        pace: paceOf(lectures, holidayOn, lastWeek),
       });
     });
   });
@@ -176,7 +182,7 @@ export function buildPlan(state) {
  * Where the missing lectures of a unit could go: for each week without a lecture of it, the free times
  * (instructor, groups and room all free), the usual time first. `fill` = the sessions to add for the first `count` weeks.
  */
-export function suggestPlacements(state, row, { weeks = ALL_WEEKS, count = row.missing, makeId } = {}) {
+export function suggestPlacements(state, row, { weeks = teachingWeeks(termWeekCount(state)), count = row.missing, makeId } = {}) {
   const d = unitDefaults(row.course, row.section);
   const job = { ...d, weeks, sessionsPerWeek: 1 };
   const { options } = slotOptions(state, job);

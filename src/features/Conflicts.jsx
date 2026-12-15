@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { Badge, Btn } from "../ui/kit.jsx";
 import Icon from "../ui/Icon.jsx";
-import { DAYS, DAYS_FULL, WEEKS, getPalette } from "../constants.js";
+import { DAYS, DAYS_FULL, termWeeks, getPalette } from "../constants.js";
 import { timeLabel } from "../timeslots.js";
 import { groupClashes, ruleIssues, suggestSeriesFixes, termRules, rulesSummary, weeksLabel, matchesFilter } from "../conflictReport.js";
 
@@ -11,6 +11,7 @@ const SECTIONS = [
   { id: "group", title: "Student group clashes", color: "var(--danger)" },
   { id: "instructor", title: "Instructor clashes", color: "var(--danger)" },
   { id: "room", title: "Room clashes", color: "var(--warn)" },
+  { id: "outside", title: "After the term's last week", color: "var(--danger)", rule: true },
   { id: "capacity", title: "Room too small", color: "var(--warn)", rule: true },
   { id: "holiday", title: "On a holiday", color: "var(--warn)", rule: true },
   { id: "offday", title: "Not a teaching day", color: "var(--warn)", rule: true },
@@ -199,7 +200,7 @@ export default function ConflictsTab({ conflicts, state, onApptClick, onFix, onS
         </select>
         <select value={filter.week} onChange={set("week")} style={selStyle} aria-label="Week">
           <option value="">All weeks</option>
-          {WEEKS.map(w => <option key={w.n} value={w.n}>{w.label}</option>)}
+          {termWeeks(state).map(w => <option key={w.n} value={w.n}>{w.label}</option>)}
         </select>
         <select value={filter.groupId} onChange={set("groupId")} style={selStyle} aria-label="Group">
           <option value="">All groups</option>

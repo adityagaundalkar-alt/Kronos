@@ -1,6 +1,7 @@
 // Moving sessions around the timetable (drag and drop, "shift these by a day", "move to week 7").
 import { getAllConflicts } from "./conflicts.js";
 import { parseISO, iso, slotDate } from "./dates.js";
+import { termWeekCount } from "./constants.js";
 
 const key = c => `${c.type}|${[c.a.id, c.b.id].sort().join("|")}`;
 export const openClashes = (appointments, slots) => getAllConflicts(appointments, slots).filter(c => !c.overridden);
@@ -8,7 +9,7 @@ export const openClashes = (appointments, slots) => getAllConflicts(appointments
 /**
  * moves: [{ id, weekNum?, dayIdx?, timeId?, roomId? }]  (only the fields that change; roomId "" means TBD).
  * → { appointments, moved: ids[], blocked: [{ id, reason }], newClashes: number }
- * Targets that don't exist (before week 0, after week 16, off the grid) or fall on a holiday are blocked and left alone.
+ * Targets that don't exist (before week 0, after the term's last week, off the grid) or fall on a holiday are blocked and left alone.
  */
 export function planMoves(state, moves, { maxDay = 4 } = {}) {
   const apps = { ...(state.appointments || {}) };
@@ -16,12 +17,13 @@ export function planMoves(state, moves, { maxDay = 4 } = {}) {
   const roomIds = new Set((state.rooms || []).map(r => r.id));
   const hol = new Set((state.holidays || []).map(h => h.date).filter(Boolean));
   const w1 = state.week1Start;
+  const lastWeek = termWeekCount(state);
   const moved = [], blocked = [];
   moves.forEach(m => {
     const a = apps[m.id];
     if (!a) return;
     const t = { weekNum: m.weekNum ?? a.weekNum, dayIdx: m.dayIdx ?? a.dayIdx, timeId: m.timeId ?? a.timeId, roomId: m.roomId ?? (a.roomId || "") };
-    if (t.weekNum < 0 || t.weekNum > 16) { blocked.push({ id: m.id, reason: "outside the term's weeks" }); return; }
+    if (t.weekNum < 0 || (t.weekNum > lastWeek && t.weekNum !== a.weekNum)) { blocked.push({ id: m.id, reason: "outside the term's weeks" }); return; }
     if (t.dayIdx < 0 || t.dayIdx > Math.max(maxDay, a.dayIdx)) { blocked.push({ id: m.id, reason: "outside the week" }); return; }
     if (!slotIds.has(t.timeId)) { blocked.push({ id: m.id, reason: "no such time slot" }); return; }
     if (m.roomId && !roomIds.has(m.roomId)) { blocked.push({ id: m.id, reason: "no such room" }); return; }

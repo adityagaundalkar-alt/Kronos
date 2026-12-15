@@ -6,7 +6,7 @@ import { iso, parseISO, addDays, fmt, fmtLong, getWeekStart, slotDate } from "./
 import { treeToState } from "./sync.js";
 import { checkConflicts, getAllConflicts } from "./conflicts.js";
 import { slotRange, customLabel, timeLabel, startKey, validateCustomTimes, fromMinutes } from "./timeslots.js";
-import { DAYS, DAYS_FULL, WEEKS, PALETTE, ROOM_TYPES, CATEGORIES, uid, initials, getPalette, paletteById } from "./constants.js";
+import { DAYS, DAYS_FULL, termWeeks, termWeekCount, weekLabel, weekShort, MAX_WEEKS, PALETTE, ROOM_TYPES, CATEGORIES, uid, initials, getPalette, paletteById } from "./constants.js";
 import { emptyState, termFrom, sanitizeState, loadLocal, saveLocal, backupLocalState, loadRecentRooms, forgetRoom } from "./state.js";
 import { PresenceCtx, CollabCtx } from "./collab/context.js";
 import VersionsPanel from "./features/Versions.jsx";
@@ -49,7 +49,7 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
     const w=weekNum??1,d=dayIdx??0,t=timeId??slots[0]?.id;
     return {weekNum:w,dayIdx:d,timeId:t,courseId:"",instructorId:"",roomId:"",groupIds:[],section:"",notes:""};
   });
-  const [repeat,setRepeat]=useState({every:0,until:16});
+  const [repeat,setRepeat]=useState(()=>({every:0,until:termWeekCount(state)}));
   // "Other event": extra classes, workshops, exams - anything that is not one of the term's courses.
   const [other,setOther]=useState(()=>!!(isEdit&&!appt.courseId&&appt.courseName));
   const hasWhat=!!form.courseId||(other&&!!(form.courseName||"").trim());
@@ -190,7 +190,7 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:12}}>
           <Field label="Week">
             <select value={form.weekNum} onChange={e=>setForm(f=>({...f,weekNum:+e.target.value}))}>
-              {WEEKS.map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
+              {termWeeks(state).map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
             </select>
           </Field>
           <Field label="Day">
@@ -330,13 +330,13 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
               {repeat.every>0&&<>
                 <label htmlFor="rep-until" style={{fontSize:14}}>until</label>
                 <select id="rep-until" value={Math.max(repeat.until,form.weekNum)} onChange={e=>setRepeat(r=>({...r,until:+e.target.value}))} style={{width:"auto"}}>
-                  {WEEKS.filter(w=>w.n>=form.weekNum&&w.n>0).map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
+                  {termWeeks(state).filter(w=>w.n>=form.weekNum&&w.n>0&&!w.outside).map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
                 </select>
               </>}
             </div>
             {plan&&(
               <div role="status" style={{fontSize:13,color:"var(--muted)",marginTop:8}}>
-                {plan.toSave.length?`Will add ${plan.toSave.length} session${plan.toSave.length===1?"":"s"}: ${plan.toSave.map(a=>WEEKS.find(w=>w.n===a.weekNum)?.short).join(", ")}.`:"Nothing can be added with these settings."}
+                {plan.toSave.length?`Will add ${plan.toSave.length} session${plan.toSave.length===1?"":"s"}: ${plan.toSave.map(a=>weekShort(a.weekNum)).join(", ")}.`:"Nothing can be added with these settings."}
                 {plan.holiday.length>0&&` Skipping holidays: ${plan.holiday.map(w=>`W${w}`).join(", ")}.`}
                 {plan.clash.length>0&&` Skipping clashes: ${plan.clash.map(w=>`W${w}`).join(", ")}.`}
               </div>
@@ -444,7 +444,7 @@ function exportCohortHTML(state, groupId) {
     byWeek[a.weekNum][k].push(a);
   });
 
-  const weeks=WEEKS.filter(w=>w.n>0);
+  const weeks=termWeeks(state).filter(w=>w.n>0);
   
 
   let rows="";
@@ -561,7 +561,7 @@ function exportCohortCSV(state, groupId) {
     const room=rooms.find(x=>x.id===a.roomId)?.name||"";
     const grps=(a.groupIds||[]).map(g=>groups.find(x=>x.id===g)?.name).filter(Boolean).join("|");
     const slotLabel=timeLabel(a,slots);
-    rows.push([WEEKS.find(w=>w.n===a.weekNum)?.label||`W${a.weekNum}`,
+    rows.push([weekLabel(a.weekNum),
       DAYS_FULL[a.dayIdx],a.timeId.toUpperCase(),slotLabel,
       a.courseCode||"",a.section||"",sessionLabel(a),a.courseName||"",instr,room,grps]);
   });
@@ -826,9 +826,9 @@ function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMan
         <div style={{display:"flex",alignItems:"center",gap:4}}>
           <Btn variant="outline" icon label="Previous week" onClick={()=>setSelWeek(v=>Math.max(0,v-1))}><Icon name="left" size={16}/></Btn>
           <select aria-label="Week" value={selWeek} onChange={e=>setSelWeek(+e.target.value)} style={{width:150}}>
-            {WEEKS.map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
+            {termWeeks(state).map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
           </select>
-          <Btn variant="outline" icon label="Next week" onClick={()=>setSelWeek(v=>Math.min(16,v+1))}><Icon name="right" size={16}/></Btn>
+          <Btn variant="outline" icon label="Next week" onClick={()=>setSelWeek(v=>Math.min(termWeeks(state).at(-1).n,v+1))}><Icon name="right" size={16}/></Btn>
         </div>
         <span style={{fontSize:14,color:"var(--muted)",fontFamily:"var(--mono)"}}>{fmt(ws)} to {fmt(addDays(ws,days.length-1))}</span>
         <div style={{flex:1}}/>
@@ -850,7 +850,7 @@ function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMan
           <Btn variant="outline" size="xs" disabled={!sel.length} onClick={()=>onMove(shiftMoves(state,sel,{weeks:1}),`${sel.length} sessions`)}>Week ›</Btn>
           <select aria-label="Move selected to week" disabled={!sel.length} value="" onChange={e=>{if(e.target.value!=="")onMove(sel.map(id=>({id,weekNum:+e.target.value})),`${sel.length} sessions`);}} style={{width:"auto"}}>
             <option value="">Move to week…</option>
-            {WEEKS.map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
+            {termWeeks(state).filter(w=>!w.outside).map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
           </select>
           <Btn variant="accent" size="xs" disabled={!sel.length} onClick={()=>setMoveOpen(true)}>Move to day, time or room…</Btn>
           <div style={{flex:1}}/>
@@ -1958,7 +1958,7 @@ function InstructorTab({state,onApptClick}) {
     all.sort((a,b)=>a.weekNum-b.weekNum||a.dayIdx-b.dayIdx).forEach(a=>{
       const room=rooms.find(r=>r.id===a.roomId)?.name||"TBD";
       const grps=a.groupIds?.map(g=>groups.find(x=>x.id===g)?.name).filter(Boolean).join(", ")||"";
-      rows.push([WEEKS.find(w=>w.n===a.weekNum)?.label||a.weekNum,DAYS_FULL[a.dayIdx],
+      rows.push([weekLabel(a.weekNum),DAYS_FULL[a.dayIdx],
         timeLabel(a,slots),a.courseName,a.courseCode,a.section||"",sessionLabel(a),room,grps]);
     });
     const csv=rows.map(r=>r.map(c=>`"${c}"`).join(",")).join("\n");
@@ -1980,7 +1980,7 @@ function InstructorTab({state,onApptClick}) {
         display:"flex",alignItems:"center",gap:10,flexShrink:0,flexWrap:"wrap"}}>
         <SearchSelect label="Instructor" value={selInstructor} onChange={setSelInstructor} style={{width:240,maxWidth:"100%"}} placeholder="Choose an instructor" options={instructors.map(i=>({value:i.id,label:i.name}))}/>
         <select value={selWeek} onChange={e=>setSelWeek(+e.target.value)} style={{width:130}}>
-          {WEEKS.map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
+          {termWeeks(state).map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
         </select>
         {instr&&(
           <Badge color={instr.available?"green":"red"}>{instr.available?"Available":"Away"}</Badge>
@@ -2086,10 +2086,15 @@ function ChangelogTab({log,versions,canEdit,onRestore,termName}) {
 // ═══════════════════════════════════════════════════════════════════
 function SettingsTab({state,setState,toast}) {
   const {settings,week1Start,slots}=state;
-  const [form,setForm]=useState({...settings,week1Start,slots:[...slots]});
+  const [form,setForm]=useState({...settings,weeks:termWeekCount(state),week1Start,slots:[...slots]});
+  const formWeeks=Math.round(Number(form.weeks));
+  const weeksValid=formWeeks>=1&&formWeeks<=MAX_WEEKS;
+  const lateCount=weeksValid?Object.values(state.appointments||{}).filter(a=>a&&a.weekNum>formWeeks).length:0;
 
   function save() {
-    setState(s=>({...s,settings:{institution:form.institution,semester:form.semester,logo:form.logo},
+    if(!weeksValid){toast(`Weeks in term must be between 1 and ${MAX_WEEKS}`,"error");return;}
+    // keep the other term settings (such as the teaching days and times from the Conflicts tab)
+    setState(s=>({...s,settings:{...s.settings,institution:form.institution,semester:form.semester,logo:form.logo,weeks:formWeeks},
       week1Start:form.week1Start,slots:form.slots}));
     toast("Settings saved","ok");
   }
@@ -2162,6 +2167,12 @@ function SettingsTab({state,setState,toast}) {
         <Field label="Week 1 Start Date" hint="Orientation = 1 week before this date">
           <input type="date" value={form.week1Start} onChange={e=>setForm(f=>({...f,week1Start:e.target.value}))}/>
         </Field>
+        <Field label="Weeks in term" hint={weeksValid
+          ? `Week 1 to week ${formWeeks}${form.week1Start?`, ending ${fmtLong(slotDate(form.week1Start,formWeeks,5))}`:""}. The schedule, course plan, Conflicts tab and Excel export use this.`
+          : `Enter a number from 1 to ${MAX_WEEKS}.`}>
+          <input type="number" min={1} max={MAX_WEEKS} step={1} value={form.weeks} onChange={e=>setForm(f=>({...f,weeks:e.target.value}))} style={{width:110}}/>
+        </Field>
+        {lateCount>0&&<div className="callout warn" style={{marginBottom:8}}>{lateCount} session{lateCount===1?" is":"s are"} scheduled after week {formWeeks}. They stay in the timetable and show up on the Conflicts tab so you can move or delete them.</div>}
       </div>
 
       <div style={{background:"var(--bg2)",border:"1px solid var(--border)",borderRadius:"var(--r2)",padding:16,marginBottom:16}}>
