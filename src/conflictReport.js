@@ -6,6 +6,7 @@ import { groupDemand } from "./scheduler.js";
 import { buildPlan, isExtra } from "./plan.js";
 import { slotRange, customRange } from "./timeslots.js";
 import { parseISO, iso, slotDate } from "./dates.js";
+import { termWeekCount } from "./constants.js";
 
 export const ALL_DAYS = [0, 1, 2, 3, 4, 5];
 const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -112,16 +113,19 @@ const finish = map => [...map.values()].map(s => {
   return s;
 });
 
-/** Sessions that break the term's rules, grouped into series. → { capacity, holiday, offday, offhours, availability, count } */
+/** Sessions that break the term's rules, grouped into series. → { outside, capacity, holiday, offday, offhours, availability, count } */
 export function ruleIssues(state) {
   const rules = termRules(state);
   const slots = state.slots || [];
   const holidayOn = holidayChecker(state);
   const rooms = new Map((state.rooms || []).map(r => [r.id, r]));
-  const m = { capacity: new Map(), holiday: new Map(), offday: new Map(), offhours: new Map(), availability: new Map() };
+  const lastWeek = termWeekCount(state);
+  const m = { outside: new Map(), capacity: new Map(), holiday: new Map(), offday: new Map(), offhours: new Map(), availability: new Map() };
   Object.values(state.appointments || {}).forEach(a => {
     if (!a) return;
     const u = unitOf(a);
+    if (a.weekNum > lastWeek)
+      series(m.outside, `outside~${u}~${slotKey(a)}`, { type: "outside", text: `This term ends after week ${lastWeek}.`, fix: "move" }, a);
     const room = rooms.get(a.roomId);
     const cap = Number(room?.capacity) || 0;
     const need = groupDemand(arr(a.groupIds), state.groups || []);
@@ -154,7 +158,7 @@ export function ruleIssues(state) {
   return out;
 }
 
-export const ISSUE_TYPES = ["capacity", "holiday", "offday", "offhours", "availability", "count"];
+export const ISSUE_TYPES = ["outside", "capacity", "holiday", "offday", "offhours", "availability", "count"];
 
 /**
  * Where a set of sessions (one series, or one session) could go so that it breaks no rule and clashes with nothing.
@@ -169,6 +173,7 @@ export function suggestSeriesFixes(state, ids, { limit = 6 } = {}) {
   if (!list.length) return { moves: [], rooms: [] };
   const rules = termRules(state);
   const holidayOn = holidayChecker(state);
+  const lastWeek = termWeekCount(state);
   const others = { ...apps };
   list.forEach(a => delete others[a.id]);
   const need = Math.max(...list.map(a => groupDemand(arr(a.groupIds), state.groups || [])));
@@ -186,7 +191,7 @@ export function suggestSeriesFixes(state, ids, { limit = 6 } = {}) {
     rules.days.forEach(d => rules.slotIds.forEach(t => {
       if (dw === 0 && list.every(a => a.dayIdx === d && a.timeId === t && !a.start)) return;
       const placed = list.map(a => ({ ...strip(a), roomId: "", weekNum: a.weekNum + dw, dayIdx: d, timeId: t }));
-      if (placed.some(p => p.weekNum < (dw ? 1 : 0) || p.weekNum > 16 || holidayOn(p.weekNum, d))) return;
+      if (placed.some(p => p.weekNum < (dw ? 1 : 0) || p.weekNum > lastWeek || holidayOn(p.weekNum, d))) return;
       if (placed.some(p => !instructorAvailable(state, p.instructorId, d, t))) return;
       if (placed.some(p => checkConflicts(others, p, slots).length)) return;
       let roomId = sameRoom ? first.roomId : "", roomChange = false;

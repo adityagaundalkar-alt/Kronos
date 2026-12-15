@@ -1,7 +1,8 @@
 import { useState, useMemo } from "react";
 import { DAYS as ALL_DAYS, DAYS_FULL, uid, ROOM_TYPES, getPalette } from "../constants.js";
 const DAYS = ALL_DAYS.slice(0, DAY_COUNT); // the auto-scheduler places sessions Monday to Friday
-import { DAY_COUNT, runAutoSchedule, slotMatrix, slotOptions, jobWeeks, seatsNeeded, reasonText, ALL_WEEKS } from "../scheduler.js";
+import { DAY_COUNT, runAutoSchedule, slotMatrix, slotOptions, jobWeeks, seatsNeeded, reasonText } from "../scheduler.js";
+import { termWeekCount, teachingWeeks } from "../constants.js";
 import { Btn, Badge, Field, Segmented, EmptyState } from "../ui/kit.jsx";
 import Icon from "../ui/Icon.jsx";
 import { askConfirm } from "../ui/Confirm.jsx";
@@ -19,14 +20,14 @@ const MODES = [
   { value: "free", label: "Any time each week", help: "Every week is placed separately, favouring the most-used time." },
 ];
 
-const blankJob = () => ({
+const blankJob = (n = 16) => ({
   id: uid(), courseId: "", custom: false, customTitle: "", customCode: "", picks: {}, sectionId: "", sectionName: "", instructorId: "", groupIds: [], roomId: "", preferRoomType: "", ignoreCapacity: false,
-  weeksMode: "all", weekStart: 1, weekEnd: 16, customWeeks: [], sessionsPerWeek: 1, mode: "prefer",
+  weeksMode: "all", weekStart: 1, weekEnd: n, customWeeks: [], sessionsPerWeek: 1, mode: "prefer",
   useInstructorAvailability: true, preferDays: [], preferSlots: [], avoidSlots: [], replaceExisting: false, requireAll: false, _open: true,
 });
 
-const toEngine = job => ({ ...job, weeks: jobWeeks(job) });
-const weekText = w => w.length === 16 ? "all 16 weeks" : w.length === 1 ? `week ${w[0]}` : w.length === w[w.length - 1] - w[0] + 1 ? `weeks ${w[0]} to ${w[w.length - 1]}` : `${w.length} weeks`;
+const toEngine = (job, state) => ({ ...job, weeks: jobWeeks(job, termWeekCount(state)) });
+const weekText = (w, n) => w.length === n ? `all ${n} weeks` : w.length === 1 ? `week ${w[0]}` : w.length === w[w.length - 1] - w[0] + 1 ? `weeks ${w[0]} to ${w[w.length - 1]}` : `${w.length} weeks`;
 
 function Chips({ options, value, onChange, label }) {
   return (
@@ -49,7 +50,7 @@ const blockedText = b => {
 /** Lets the person pick the time(s) instead of leaving it to the scheduler, for all weeks or one week at a time. */
 function TimePicker({ job, state, onUpdate }) {
   const { slots, groups } = state;
-  const opts = useMemo(() => (job.courseId || job.custom) ? slotOptions(state, toEngine(job)) : null,
+  const opts = useMemo(() => (job.courseId || job.custom) ? slotOptions(state, toEngine(job, state)) : null,
     [job, state.appointments, state.instructors, state.rooms, state.groups, state.holidays, state.slots, state.week1Start]);
   if (!opts) return null;
   const perWeek = Math.min(Math.max(Number(job.sessionsPerWeek) || 1, 1), 5);
@@ -146,7 +147,7 @@ function JobCard({ job, ji, state, onUpdate, onRemove, onToggle, onInstructorAva
   const pal = course ? getPalette(course.id, courses) : null;
   const needed = seatsNeeded(job, groups);
   const biggest = rooms.length ? Math.max(...rooms.map(r => Number(r.capacity) || 0)) : 0;
-  const matrix = useMemo(() => (job.courseId || job.custom) ? slotMatrix(state, toEngine(job)) : null,
+  const matrix = useMemo(() => (job.courseId || job.custom) ? slotMatrix(state, toEngine(job, state)) : null,
     [job, state.appointments, state.instructors, state.rooms, state.groups, state.holidays, state.slots, state.week1Start]);
 
   function pickCourse(courseId) {
@@ -159,7 +160,7 @@ function JobCard({ job, ji, state, onUpdate, onRemove, onToggle, onInstructorAva
     if (!sc) { onUpdate({ sectionId: "", sectionName: "", instructorId: course?.defaultInstructorId || "", groupIds: course?.defaultGroupIds || [], roomId: "", preferRoomType: "" }); return; }
     onUpdate({ sectionId: sc.id, sectionName: sc.name, instructorId: sc.instructorId || course?.defaultInstructorId || "", groupIds: sc.groupIds?.length ? sc.groupIds : (course?.defaultGroupIds || []), roomId: sc.roomId || "", preferRoomType: sc.roomType || "" });
   }
-  const weeks = jobWeeks(job);
+  const weeks = jobWeeks(job, termWeekCount(state));
 
   return (
     <div style={{ background: "var(--bg2)", border: "1px solid var(--border2)", borderLeft: `4px solid ${pal ? pal.accent : "var(--border2)"}`, borderRadius: "var(--r2)", overflow: "hidden", flexShrink: 0 }}>
@@ -217,24 +218,24 @@ function JobCard({ job, ji, state, onUpdate, onRemove, onToggle, onInstructorAva
             </Field>
             <Field label="Weeks">
               <Segmented label="Weeks" value={job.weeksMode} onChange={v => onUpdate({ weeksMode: v })}
-                options={[{ value: "all", label: "All 16" }, { value: "range", label: "A range" }, { value: "custom", label: "Pick weeks" }]} />
+                options={[{ value: "all", label: `All ${termWeekCount(state)}` }, { value: "range", label: "A range" }, { value: "custom", label: "Pick weeks" }]} />
             </Field>
           </div>
           {job.weeksMode === "range" && (
             <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 14, maxWidth: 360 }}>
               <select aria-label="First week" value={job.weekStart} onChange={e => onUpdate({ weekStart: +e.target.value, weekEnd: Math.max(job.weekEnd, +e.target.value) })}>
-                {ALL_WEEKS.map(w => <option key={w} value={w}>Week {w}</option>)}
+                {teachingWeeks(termWeekCount(state)).map(w => <option key={w} value={w}>Week {w}</option>)}
               </select>
               <span style={{ color: "var(--muted)" }}>to</span>
               <select aria-label="Last week" value={job.weekEnd} onChange={e => onUpdate({ weekEnd: +e.target.value })}>
-                {ALL_WEEKS.filter(w => w >= job.weekStart).map(w => <option key={w} value={w}>Week {w}</option>)}
+                {teachingWeeks(termWeekCount(state)).filter(w => w >= job.weekStart).map(w => <option key={w} value={w}>Week {w}</option>)}
               </select>
             </div>
           )}
           {job.weeksMode === "custom" && (
             <div style={{ marginBottom: 14 }}>
-              <Chips label="Weeks" options={ALL_WEEKS.map(w => ({ value: w, label: `W${w}` }))} value={job.customWeeks} onChange={v => onUpdate({ customWeeks: [...v].sort((a, b) => a - b) })} />
-              {!job.customWeeks.length && <div className="hint" style={{ fontSize: 12, color: "var(--muted)", marginTop: 6 }}>Nothing picked yet, so all 16 weeks will be used.</div>}
+              <Chips label="Weeks" options={teachingWeeks(termWeekCount(state)).map(w => ({ value: w, label: `W${w}` }))} value={job.customWeeks} onChange={v => onUpdate({ customWeeks: [...v].sort((a, b) => a - b) })} />
+              {!job.customWeeks.length && <div className="hint" style={{ fontSize: 12, color: "var(--muted)", marginTop: 6 }}>Nothing picked yet, so all {termWeekCount(state)} weeks will be used.</div>}
             </div>
           )}
 
@@ -303,7 +304,7 @@ function JobCard({ job, ji, state, onUpdate, onRemove, onToggle, onInstructorAva
 
           {matrix && (
             <div style={{ background: "var(--bg3)", border: "1px solid var(--border)", borderRadius: "var(--r)", padding: 12, marginBottom: 12 }}>
-              <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 2 }}>What's free for {weekText(weeks)}</div>
+              <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 2 }}>What's free for {weekText(weeks, termWeekCount(state))}</div>
               <div style={{ fontSize: 13, color: "var(--muted)", marginBottom: 8 }}>Each cell shows in how many of the weeks that time works for the instructor, groups and a room.</div>
               <div style={{ overflowX: "auto" }}>
                 <table style={{ borderCollapse: "separate", borderSpacing: 3, width: "100%", minWidth: 340 }}>
@@ -410,7 +411,7 @@ function ResultCard({ r, state, included, onInclude }) {
 }
 
 export default function AutoScheduleTab({ state, setState, toast }) {
-  const [jobs, setJobs] = useState([blankJob()]);
+  const [jobs, setJobs] = useState([blankJob(termWeekCount(state))]);
   const [result, setResult] = useState(null);       // engine output once run
   const [included, setIncluded] = useState({});     // job id -> bool
 
@@ -426,7 +427,7 @@ export default function AutoScheduleTab({ state, setState, toast }) {
   const ready = jobs.filter(j => j.courseId || (j.custom && j.customTitle.trim()));
 
   function run() {
-    const res = runAutoSchedule(state, ready.map(toEngine), { makeId: uid });
+    const res = runAutoSchedule(state, ready.map(j => toEngine(j, state)), { makeId: uid });
     setResult(res);
     setIncluded(Object.fromEntries(res.reports.map(r => [r.job.id, r.placed.length > 0])));
   }
@@ -443,7 +444,7 @@ export default function AutoScheduleTab({ state, setState, toast }) {
       return { ...s, appointments: next, changelog: [...s.changelog.slice(-199), { at: Date.now(), action: "Auto-scheduled", detail: `${add.length} sessions across ${new Set(add.map(a => a.courseId)).size} course(s)${drop.size ? `, replacing ${drop.size}` : ""}` }] };
     }, "auto-scheduled", `${add.length} sessions`);
     toast(`${add.length} session${add.length === 1 ? "" : "s"} added${drop.size ? `, ${drop.size} replaced` : ""}`, "ok");
-    setResult(null); setJobs([blankJob()]);
+    setResult(null); setJobs([blankJob(termWeekCount(state))]);
   }
   const instructorAvailability = (id, availability) => setState(s => ({ ...s, instructors: s.instructors.map(i => i.id === id ? { ...i, availability } : i) }));
 
@@ -475,14 +476,14 @@ export default function AutoScheduleTab({ state, setState, toast }) {
     <div style={{ display: "flex", flexDirection: "column", flex: 1, height: "100%", minHeight: 0, overflow: "hidden" }}>
       <div style={{ padding: "12px 22px", borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", flexShrink: 0 }}>
         <div style={{ flex: 1, minWidth: 220, color: "var(--muted)", fontSize: 14 }}>Describe what needs a place. The scheduler finds times with no clashes, no holidays and a room that fits, then shows you the result before anything is added.</div>
-        <Btn variant="outline" size="md" onClick={() => setJobs(j => [...j, blankJob()])}><Icon name="plus" size={16} /> Add job</Btn>
+        <Btn variant="outline" size="md" onClick={() => setJobs(j => [...j, blankJob(termWeekCount(state))])}><Icon name="plus" size={16} /> Add job</Btn>
         <Btn variant="primary" size="md" onClick={run} disabled={!ready.length}><Icon name="wand" size={16} /> Find times</Btn>
       </div>
       <div style={{ flex: 1, overflowY: "auto", padding: "16px 22px 28px", display: "flex", flexDirection: "column", gap: 12, minHeight: 0 }}>
         {state.courses.length === 0 && <EmptyState title="Add a course first">Jobs are built from your courses. Add one on the Courses page, then come back.</EmptyState>}
         {jobs.map((job, ji) => (
           <JobCard key={job.id} job={job} ji={ji} state={state} onUpdate={p => updateJob(job.id, p)}
-            onRemove={() => setJobs(j => j.length > 1 ? j.filter(x => x.id !== job.id) : [blankJob()])}
+            onRemove={() => setJobs(j => j.length > 1 ? j.filter(x => x.id !== job.id) : [blankJob(termWeekCount(state))])}
             onSplit={() => splitSections(job)} onToggle={() => updateJob(job.id, { _open: !job._open })} onInstructorAvailability={instructorAvailability} />
         ))}
       </div>

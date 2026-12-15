@@ -17,22 +17,24 @@
 // Sessions with `locked: true` are never removed or moved.
 import { iso, slotDate, parseISO } from "./dates.js";
 import { sessionsOverlap } from "./timeslots.js";
+import { termWeekCount, teachingWeeks } from "./constants.js";
 
 export const DAY_COUNT = 5;
-export const ALL_WEEKS = Array.from({ length: 16 }, (_, i) => i + 1);
+export const ALL_WEEKS = Array.from({ length: 16 }, (_, i) => i + 1); // the default term; use termWeekCount(state) for a real term
 
 const randomId = () => Math.random().toString(36).slice(2, 9);
 
-/** Weeks a job covers, from its "weeksMode" fields (or an explicit `weeks` array). */
-export function jobWeeks(job) {
-  if (Array.isArray(job.weeks) && job.weeks.length) return [...new Set(job.weeks)].sort((a, b) => a - b);
+/** Weeks a job covers, from its "weeksMode" fields (or an explicit `weeks` array), within a term of `n` weeks. */
+export function jobWeeks(job, n = ALL_WEEKS.length) {
+  const inTerm = w => w >= 1 && w <= n;
+  if (Array.isArray(job.weeks) && job.weeks.length) return [...new Set(job.weeks)].filter(w => w >= 0 && w <= n).sort((a, b) => a - b);
   if (job.weeksMode === "range") {
     const out = [];
-    for (let w = job.weekStart; w <= job.weekEnd; w++) out.push(w);
+    for (let w = job.weekStart; w <= Math.min(job.weekEnd, n); w++) out.push(w);
     return out;
   }
-  if (job.weeksMode === "custom" && job.customWeeks?.length) return [...job.customWeeks].sort((a, b) => a - b);
-  return ALL_WEEKS;
+  if (job.weeksMode === "custom" && job.customWeeks?.length) return [...job.customWeeks].filter(inTerm).sort((a, b) => a - b);
+  return teachingWeeks(n);
 }
 
 /**
@@ -310,7 +312,7 @@ export function runAutoSchedule(state, jobs, { makeId = randomId } = {}) {
     if (!course) { report.explanation = ["Course not found."]; skipped.push({ job, reason: "Course not found" }); continue; }
 
     const ctx = makeContext(state, job, index);
-    const weeks = jobWeeks(job);
+    const weeks = jobWeeks(job, termWeekCount(state));
     const perWeek = Math.min(Math.max(Number(job.sessionsPerWeek) || 1, 1), DAY_COUNT);
     const mode = job.mode || "prefer";
     const candidates = candidateSlots(job, ctx.instructor, ctx.slots);
@@ -434,7 +436,7 @@ export function runAutoSchedule(state, jobs, { makeId = randomId } = {}) {
 export function slotMatrix(state, job) {
   const index = makeIndex(state.appointments);
   const ctx = makeContext(state, job, index);
-  const weeks = jobWeeks(job);
+  const weeks = jobWeeks(job, termWeekCount(state));
   const candidates = candidateSlots(job, ctx.instructor, ctx.slots);
   const cells = {};
   let feasible = 0;
@@ -465,7 +467,7 @@ export function slotMatrix(state, job) {
 export function slotOptions(state, job) {
   const index = makeIndex(state.appointments);
   const ctx = makeContext(state, job, index);
-  const weeks = jobWeeks(job);
+  const weeks = jobWeeks(job, termWeekCount(state));
   const wanted = (job.groupIds || []).filter(Boolean);
   const options = [];
   for (const c of candidateSlots(job, ctx.instructor, ctx.slots)) {
