@@ -20,7 +20,9 @@ export function applyCommentEvent(map, id, value) {
     const { [id]: _gone, ...rest } = map;
     return rest;
   }
-  return { ...map, [id]: { ...value, id } };
+  if (typeof value !== "object" || typeof value.text !== "string") return map; // malformed: never show it
+  const { name, role } = value;
+  return { ...map, [id]: { ...value, name: typeof name === "string" ? name : "Someone", ...(role && typeof role !== "string" ? { role: "viewer" } : {}), id } };
 }
 
 /** { apptId: [comments oldest-first] } */
@@ -37,6 +39,9 @@ export function openCounts(map) {
   Object.values(map || {}).forEach(c => { if (c?.apptId && !c.resolved) out[c.apptId] = (out[c.apptId] || 0) + 1; });
   return out;
 }
+
+/** Unresolved comments on sessions that still exist. */
+export const openTotal = (open, appointments) => Object.entries(open || {}).reduce((n, [id, c]) => n + (appointments?.[id] ? c : 0), 0);
 
 export const canDeleteComment = (comment, uid, role) => !!comment && (comment.uid === uid || can(role, "moderate"));
 export const canResolveComment = (comment, uid, role) => !!comment && (comment.uid === uid || can(role, "moderate"));

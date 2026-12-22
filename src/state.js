@@ -17,9 +17,9 @@ export const saveLocal = s  => { try{ localStorage.setItem(LOCAL_KEY,JSON.string
 //  STARTING POINT FOR A NEW TERM
 // ═══════════════════════════════════════════════════════════════════
 /** A term with nothing in it. `name` is shown as the term's name (e.g. "Term 1 – 2026"). */
-export function emptyState(name="") {
+export function emptyState(name="", week1Start="") {
   return {
-    week1Start:iso(mondayOf(new Date())),
+    week1Start:week1Start||iso(mondayOf(new Date())),
     instructors:[],rooms:[],groups:[],courses:[],appointments:{},
     holidays:[],changelog:[],
     settings:{institution:"",semester:name,logo:""},
@@ -27,30 +27,48 @@ export function emptyState(name="") {
   };
 }
 
-/** A new term that keeps the people and places of an earlier one (instructors, rooms, student groups, time slots) but none of its classes. */
-export function termFrom(earlier, name="") {
+/** A new term that keeps the people and places of an earlier one (instructors, rooms, student groups, time slots) but none of its classes.
+ *  With `classes`, the courses and every class come too, in the same week, day, time and room, for the new dates. */
+export function termFrom(earlier, name="", { classes=false, week1Start }={}) {
   const base=emptyState(name), e=earlier||{};
+  if(week1Start) base.week1Start=week1Start;
+  const pattern=classes?{
+    courses:(e.courses||[]).map(c=>({...c})),
+    appointments:Object.fromEntries(Object.entries(e.appointments||{}).filter(([,a])=>a).map(([k,{locked:_l,...a}])=>[k,{...a}])),
+    settings:{...base.settings,...(e.settings?.weeks?{weeks:e.settings.weeks}:{}),...(e.settings?.rules?{rules:e.settings.rules}:{})},
+  }:{};
   return {
-    ...base,
+    ...base,...pattern,
     instructors:(e.instructors||[]).map(i=>({...i})),
     rooms:(e.rooms||[]).map(r=>({...r})),
     groups:(e.groups||[]).map(g=>({...g})),
     slots:(e.slots&&e.slots.length?e.slots:base.slots).map(s=>({...s})),
-    settings:{...base.settings,institution:e.settings?.institution||"",logo:e.settings?.logo||""},
+    settings:{...(pattern.settings||base.settings),institution:e.settings?.institution||"",logo:e.settings?.logo||""},
   };
 }
 
 
 // ── Sanitize appointment loaded from Firebase (strips undefined array fields) ──
+const txt = v => (v===null||v===undefined||typeof v==="object" ? "" : String(v));
+const whole = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const obj = v => !!v&&typeof v==="object"&&!Array.isArray(v);
+/** Array-like data as a clean array of objects (Firebase can return arrays as objects, and one bad entry must not break the app). */
+const items = (v,texts) => (Array.isArray(v)?v:obj(v)?Object.values(v):[]).filter(obj).map(x=>{
+  const bad=texts.filter(k=>typeof x[k]!=="string");
+  return bad.length?{...x,...Object.fromEntries(bad.map(k=>[k,txt(x[k])]))}:x;
+});
 export function sanitizeAppt(a) {
   if(!a) return a;
   return {
     ...a,
-    groupIds:   Array.isArray(a.groupIds)   ? a.groupIds   : [],
-    notes:      a.notes      || "",
-    section:    a.section    || "",
-    courseCode: a.courseCode || "",
-    courseName: a.courseName || "",
+    ...("weekNum" in a?{weekNum:whole(a.weekNum)}:{}),
+    ...("dayIdx" in a?{dayIdx:whole(a.dayIdx)}:{}),
+    ...(["ta","start","end"].filter(k=>k in a&&typeof a[k]!=="string").reduce((o,k)=>({...o,[k]:txt(a[k])}),{})),
+    groupIds:   Array.isArray(a.groupIds)   ? a.groupIds.filter(g=>g!==null&&typeof g!=="object") : [],
+    notes:      txt(a.notes),
+    section:    txt(a.section),
+    courseCode: txt(a.courseCode),
+    courseName: txt(a.courseName),
     instructorId: a.instructorId || "",
     roomId:     a.roomId     || "",
   };
@@ -59,19 +77,20 @@ export function sanitizeState(s) {
   if(!s) return s;
   const appointments = {};
   Object.entries(s.appointments||{}).forEach(([k,v])=>{
+    if(!obj(v)) return;
     appointments[k] = sanitizeAppt(v);
   });
   return numberSessions(migrateSections({
     ...s,
     appointments,
-    instructors: (s.instructors||[]).map(i=>({...i,availability:i.availability||{}})),
-    courses:     (s.courses||[]).map(c=>({...c,defaultGroupIds:Array.isArray(c.defaultGroupIds)?c.defaultGroupIds:[],sections:sectionsOf(c).map(cleanSection)})),
-    groups:      s.groups     || [],
-    rooms:       s.rooms      || [],
-    holidays:    s.holidays   || [],
-    changelog:   s.changelog  || [],
-    slots:       s.slots      || [{id:"am",label:"09:00 – 12:00",short:"Morning"},{id:"pm",label:"13:00 – 16:00",short:"Afternoon"},{id:"ev",label:"17:00 – 20:00",short:"Evening"}],
-    settings:    s.settings   || {institution:"",semester:"",logo:""},
+    instructors: items(s.instructors,["name","email","dept"]).map(i=>({...i,availability:i.availability||{}})),
+    courses:     items(s.courses,["name","code","category"]).map(c=>({...c,defaultGroupIds:Array.isArray(c.defaultGroupIds)?c.defaultGroupIds:[],sections:sectionsOf(c).map(cleanSection)})),
+    groups:      items(s.groups,["name"]),
+    rooms:       items(s.rooms,["name","building","type"]),
+    holidays:    items(s.holidays,["name","date"]),
+    changelog:   items(s.changelog,["action","detail","by"]),
+    slots:       s.slots ? items(s.slots,["label","short"]) : [{id:"am",label:"09:00 – 12:00",short:"Morning"},{id:"pm",label:"13:00 – 16:00",short:"Afternoon"},{id:"ev",label:"17:00 – 20:00",short:"Evening"}],
+    settings:    obj(s.settings) ? {...s.settings,...Object.fromEntries(["institution","semester","logo"].filter(k=>k in s.settings).map(k=>[k,txt(s.settings[k])]))} : {institution:"",semester:"",logo:""},
   }));
 }
 

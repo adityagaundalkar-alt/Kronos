@@ -120,6 +120,7 @@ export function ruleIssues(state) {
   const holidayOn = holidayChecker(state);
   const rooms = new Map((state.rooms || []).map(r => [r.id, r]));
   const lastWeek = termWeekCount(state);
+  const away = new Map((state.instructors || []).filter(i => i && i.available === false).map(i => [i.id, i.name]));
   const m = { outside: new Map(), capacity: new Map(), holiday: new Map(), offday: new Map(), offhours: new Map(), availability: new Map() };
   Object.values(state.appointments || {}).forEach(a => {
     if (!a) return;
@@ -141,7 +142,9 @@ export function ruleIssues(state) {
       series(m.offhours, `offhours~${u}~${slotKey(a)}`, { type: "offhours", text: `${slot ? `${slot.short || slot.label}${sr ? ` (${slot.label})` : ""}` : "This time"} isn't a teaching time this term.`, fix: "move" }, a);
     else if (cr && sr && (cr.start < sr.start || cr.end > sr.end))
       series(m.offhours, `offhours~${u}~${slotKey(a)}`, { type: "offhours", text: `It runs ${a.start}–${a.end}, outside the ${slot.short || slot.label} slot (${slot.label}).`, fix: "move" }, a);
-    if (a.instructorId && !instructorAvailable(state, a.instructorId, a.dayIdx, a.timeId)) {
+    if (a.instructorId && away.has(a.instructorId)) // one card per person: the answer is another instructor, not another time
+      series(m.availability, `away~${a.instructorId}`, { type: "availability", away: true, text: `${away.get(a.instructorId) || "The instructor"} is marked Away but still has these sessions. Give them to someone else, or mark the instructor available again.`, fix: null }, a);
+    else if (a.instructorId && !instructorAvailable(state, a.instructorId, a.dayIdx, a.timeId)) {
       const who = names([a.instructorId], state.instructors)[0] || "The instructor";
       series(m.availability, `availability~${u}~${a.instructorId}~${slotKey(a)}`, { type: "availability", text: `${who} isn't available on ${DAY_FULL[a.dayIdx]} ${(slot?.short || "at this time").toLowerCase()}s.`, fix: "move" }, a);
     }

@@ -147,6 +147,7 @@ export default function ConflictsTab({ conflicts, state, onApptClick, onFix, onS
     const slot = a && slots.find(x => x.id === a.timeId);
     const head = card.type === "count"
       ? (card.weeks.length ? `Lectures in ${weeksLabel(card.weeks)}` : "No lectures yet")
+      : card.away ? `${card.ids.length} session${card.ids.length === 1 ? "" : "s"} · ${weeksLabel(card.weeks)}`
       : `${DAYS_FULL[a.dayIdx] || ""} · ${slot?.short || a.timeId} · ${weeksLabel(card.weeks)}${card.weeks.length > 1 ? ` (${card.weeks.length} weeks)` : ""}`;
     const pick = list => { const w = filter.week !== "" ? list.find(id => apps[id]?.weekNum === Number(filter.week)) : null; return apps[w || list[0]]; };
     const boxes = card.clash ? [[pick(card.sideA), card.sideA.length], [pick(card.sideB), card.sideB.length]] : card.type === "count" ? [] : [[pick(card.ids), card.ids.length]];

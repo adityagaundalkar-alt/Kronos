@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, useContext } from "r
 import { isSuperUser } from "./superAdmin.js";
 import SuperAdmin from "./features/SuperAdmin.jsx";
 import { recordLogin, signInWithGoogle, linkWithGoogle, currentUser, explainAuthError, signOutUser, ensureAuth, onAuthChange, access, loadRoom, listMyTerms, saveMyTerm, removeMyTerm } from "./firebase.js";
-import { iso, parseISO, addDays, fmt, fmtLong, getWeekStart, slotDate } from "./dates.js";
+import { iso, addDays, fmt, fmtLong, getWeekStart, slotDate, mondayOf, isMonday, parseISO } from "./dates.js";
 import { treeToState } from "./sync.js";
 import { checkConflicts, getAllConflicts } from "./conflicts.js";
 import { slotRange, customLabel, timeLabel, startKey, validateCustomTimes, fromMinutes } from "./timeslots.js";
@@ -15,11 +15,11 @@ import { stateFromVersion } from "./versions.js";
 import { planMoves, shiftMoves, sessionsOfCourse, setMoves } from "./move.js";
 import { planRepeat } from "./repeat.js";
 import ConflictsTab from "./features/Conflicts.jsx";
-import { groupClashes } from "./conflictReport.js";
+import { groupClashes, weeksLabel } from "./conflictReport.js";
 import { askConfirm, ConfirmProvider } from "./ui/Confirm.jsx";
 import { buildGroupTree, familyIds } from "./groups.js";
 import { sectionsOf, blankSection, sectionId } from "./sections.js";
-import { numberSessions, newlyOutOfOrder, renumber, sessionLabel, runningCourses, isExtra, buildPlan } from "./plan.js";
+import { numberSessions, newlyOutOfOrder, renumber, sessionLabel, runningCourses, isExtra, isExam, buildPlan } from "./plan.js";
 import CoursePlan from "./features/CoursePlan.jsx";
 import { changesBetween, applyChanges, invert, MAX_HISTORY } from "./history.js";
 import GroupPicker from "./ui/GroupPicker.jsx";
@@ -31,8 +31,19 @@ import { CommentsPanel, CommentsTab } from "./features/Comments.jsx";
 import AutoScheduleTab from "./features/AutoSchedule.jsx";
 import CohortCourses from "./features/CohortCourses.jsx";
 import { downloadTimetableXlsx } from "./xlsxExport.js";
+import ExportButton from "./features/Export.jsx";
+import WeekView from "./features/WeekView.jsx";
+import WhatsNew from "./features/WhatsNew.jsx";
+import { changesSince, seen } from "./whatsNew.js";
+import { withHistory, byDay } from "./changelog.js";
+import { slotUse, destination, replaceSlots } from "./slots.js";
+import { instructorLoad } from "./load.js";
+import { splitTA, taOf } from "./ta.js";
+import { downloadText, fileName } from "./download.js";
+import { openTotal } from "./comments.js";
+import ErrorBoundary from "./ui/ErrorBoundary.jsx";
 import { useCollaboration } from "./collab/useCollaboration.js";
-import { CollabModal, ShareModal, RoomBar, AdminKeepBanner, AccessLostModal, ActivityFeed, RolePill } from "./collab/CollabUI.jsx";
+import { CollabModal, ShareModal, RoomBar, AccessLostModal, ActivityFeed, RolePill } from "./collab/CollabUI.jsx";
 import { codeFromSearch, ROLE_LABEL } from "./access.js";
 import { Rail, TabBar, MoreSheet, visibleViews, VIEWS } from "./shell/Shell.jsx";
 import LoginScreen from "./shell/Login.jsx";
@@ -45,9 +56,9 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
   const {courses,instructors,rooms,groups,appointments,slots}=state;
   const isEdit=!!appt;
   const [form,setForm]=useState(()=>{
-    if(isEdit) return {...appt};
+    if(isEdit) { const named=splitTA(appt.notes); return {...appt,ta:taOf(appt),notes:appt.ta?appt.notes:named.notes}; } // a TA named in the notes moves to its own field when saved
     const w=weekNum??1,d=dayIdx??0,t=timeId??slots[0]?.id;
-    return {weekNum:w,dayIdx:d,timeId:t,courseId:"",instructorId:"",roomId:"",groupIds:[],section:"",notes:""};
+    return {weekNum:w,dayIdx:d,timeId:t,courseId:"",instructorId:"",roomId:"",groupIds:[],section:"",ta:"",notes:""};
   });
   const [repeat,setRepeat]=useState(()=>({every:0,until:termWeekCount(state)}));
   // "Other event": extra classes, workshops, exams - anything that is not one of the term's courses.
@@ -117,10 +128,11 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
     const base={...effective,courseName:other?(form.courseName||"").trim():course?.name,courseCode:other?((form.courseCode||"").trim()||"EXTRA"):course?.code,section:form.section||"",sectionId:form.sectionId||""};
     if(other) { base.courseId=""; delete base.kind; delete base.num; }
     else {
-      if(base.kind!=="extra") delete base.kind;
+      if(base.kind!=="extra"&&base.kind!=="exam") delete base.kind;
       const n=parseInt(form.num,10);
       if(n>0&&!(repeat.every>0&&!isEdit)) base.num=n; else delete base.num; // empty: numbered automatically by date
     }
+    base.ta=(base.ta||"").trim(); if(!base.ta) delete base.ta;
     // Remember which clashes were knowingly overridden, so they show as resolved (but still tracked) in Conflicts.
     const kept=[...new Set(conflicts.map(c=>c.type))].filter(t=>overrides[t]);
     if(kept.length) base.overrides=kept; else delete base.overrides;
@@ -240,12 +252,16 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
         {/* Instructor + Room */}
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:12}}>
           <Field label="Instructor">
-            <SearchSelect value={form.instructorId||""} onChange={v=>setForm(f=>({...f,instructorId:v}))} noneLabel="— None —" options={instructors.map(i=>({value:i.id,label:i.name}))}/>
+            <SearchSelect value={form.instructorId||""} onChange={v=>setForm(f=>({...f,instructorId:v}))} noneLabel="— None —" options={instructors.map(i=>({value:i.id,label:i.name,...(i.available===false?{hint:"Away"}:{})}))}/>
           </Field>
           <Field label="Room">
             <SearchSelect value={form.roomId||""} onChange={v=>setForm(f=>({...f,roomId:v}))} noneLabel="— TBD —" options={rooms.map(r=>({value:r.id,label:r.name,hint:`${r.capacity} seats`}))}/>
           </Field>
         </div>
+
+        {instructors.find(i=>i.id===form.instructorId)?.available===false&&(
+          <div className="callout warn" role="status" style={{marginBottom:12}}>This instructor is marked Away. You can still save, and the session shows up on the Conflicts tab.</div>
+        )}
 
         {/* Groups */}
         <Field label="Student Groups">
@@ -255,9 +271,10 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
         {/* Type + session number */}
         {!other&&form.courseId&&(
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:12}}>
-            <Field label="Type" hint="Extra classes don't count towards the course's lectures">
-              <select value={form.kind==="extra"?"extra":"lecture"} onChange={e=>setForm(f=>({...f,kind:e.target.value==="extra"?"extra":undefined,num:""}))}>
+            <Field label="Type" hint={form.kind==="exam"?"Counts as one of the course's lectures":form.kind==="extra"?"Doesn't count towards the course's lectures":""}>
+              <select value={form.kind==="extra"||form.kind==="exam"?form.kind:"lecture"} onChange={e=>{const k=e.target.value;setForm(f=>({...f,kind:k==="lecture"?undefined:k,num:(k==="extra")===(f.kind==="extra")?f.num:""}));}}>
                 <option value="lecture">Lecture</option>
+                <option value="exam">Exam</option>
                 <option value="extra">Extra class</option>
               </select>
             </Field>
@@ -271,8 +288,8 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
           </div>
         )}
 
-        {/* Section + Notes */}
-        <div style={{display:"grid",gridTemplateColumns:"1fr 2fr",gap:8,marginBottom:12}}>
+        {/* Section + TA + Notes */}
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
           {courseSecs.length>0&&!other?(
             <Field label="Section" hint="Fills instructor, groups and room">
               <select value={form.sectionId||""} onChange={e=>pickSection(e.target.value)}>
@@ -286,11 +303,13 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
                 placeholder="e.g. A"/>
             </Field>
           )}
-          <Field label="Notes" hint="Optional session notes">
-            <input value={form.notes} onChange={e=>setForm(f=>({...f,notes:e.target.value}))}
-              placeholder="Any notes for this session..."/>
+          <Field label="Teaching assistant">
+            <input value={form.ta||""} maxLength={200} onChange={e=>setForm(f=>({...f,ta:e.target.value}))} placeholder="Optional"/>
           </Field>
         </div>
+        <Field label="Notes">
+          <input value={form.notes||""} maxLength={2000} onChange={e=>setForm(f=>({...f,notes:e.target.value}))} placeholder="Optional"/>
+        </Field>
 
         {/* Conflicts */}
         {conflicts.length>0&&(
@@ -348,7 +367,7 @@ function ApptModal({appt,weekNum,dayIdx,timeId,state,onSave,onClose,onDelete,rea
         {/* Actions */}
         {confirmDelete&&!readOnly&&(
           <div className="callout bad" role="alertdialog" style={{marginBottom:12}}>
-            <div style={{marginBottom:8}}>{appt?.locked?"This session is pinned. ":""}Delete this session{appt?.courseCode?` (${appt.courseCode})`:""}? Its comments are deleted too.</div>
+            <div style={{marginBottom:8}}>{appt?.locked?"This session is pinned. ":""}Delete this session{appt?.courseCode?` (${appt.courseCode})`:""}? You can undo this.</div>
             <div style={{display:"flex",gap:8}}>
               <Btn variant="danger" onClick={()=>onDelete(appt.id)}>Delete session</Btn>
               <Btn variant="outline" onClick={()=>setConfirmDelete(false)}>Keep it</Btn>
@@ -386,7 +405,7 @@ function ApptChip({appt,courses,instructors,rooms,onClick,conflicts=[],selectabl
   const meta=[!shortSection&&appt.section,instr?.name.split(" ").slice(-1)[0],room?.name].filter(Boolean).join(" · ");
   const editors=useContext(PresenceCtx).editing[appt.id]||[];
   const openComments=useContext(CollabCtx).comments.open[appt.id]||0;
-  const label=`${appt.courseCode} ${appt.courseName}${instr?`, ${instr.name}`:""}${room?`, ${room.name}`:""}${hasConflict?", has a clash":""}${appt.locked?", pinned":""}${openComments?`, ${openComments} open comment${openComments>1?"s":""}`:""}`;
+  const label=`${appt.courseCode} ${appt.courseName}${instr?`, ${instr.name}`:""}${room?`, ${room.name}`:""}${isExam(appt)?", exam":""}${hasConflict?", has a clash":""}${appt.locked?", pinned":""}${openComments?`, ${openComments} open comment${openComments>1?"s":""}`:""}`;
   return (
     <button type="button" className={`session${hasConflict?" clash":""}${flash?" flash":""}`} onClick={e=>{e.stopPropagation();onClick(appt);}}
       aria-label={label} aria-pressed={selectable?selected:undefined}
@@ -398,6 +417,7 @@ function ApptChip({appt,courses,instructors,rooms,onClick,conflicts=[],selectabl
       <div style={{display:"flex",alignItems:"center",gap:5,marginBottom:1}}>
         <span className="code">{appt.courseCode}{shortSection?` §${appt.section}`:""}</span>
         {sessionLabel(appt)&&<span title={isExtra(appt)?`Extra class ${appt.num}`:`Session ${appt.num}`} style={{fontSize:11,fontWeight:700,fontFamily:"var(--mono)",padding:"0 4px",borderRadius:4,border:"1px solid currentColor",opacity:.85}}>{sessionLabel(appt)}</span>}
+        {isExam(appt)&&<span style={{fontSize:11,fontWeight:700,padding:"1px 5px",borderRadius:4,background:"currentColor"}}><span style={{color:"var(--bg2)"}}>Exam</span></span>}
         {customLabel(appt)&&<span title="Custom time" style={{fontSize:11.5,fontFamily:"var(--mono)",color:"var(--muted)"}}>{customLabel(appt)}</span>}
         <span style={{flex:1}}/>
         {appt.locked&&<span title="Pinned: auto-schedule won't move it" style={{display:"inline-flex"}}><Icon name="lock" size={13}/></span>}
@@ -416,286 +436,6 @@ function ApptChip({appt,courses,instructors,rooms,onClick,conflicts=[],selectabl
   );
 }
 
-
-// ═══════════════════════════════════════════════════════════════════
-//  COHORT TIMETABLE EXPORT
-// ═══════════════════════════════════════════════════════════════════
-// One or several groups: a timetable of every session that any of them attends, each session once.
-function cohortSelection(state, groupIds) {
-  const ids = (Array.isArray(groupIds) ? groupIds : [groupIds]).filter(Boolean);
-  const groups = ids.map(id => state.groups.find(g => g.id === id)).filter(Boolean);
-  const names = groups.map(g => g.name);
-  const label = names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
-  const base = (names.length <= 2 ? names.join("+") : `${names.length}-groups`).replace(/\s+/g, "-");
-  const reach = familyIds(state.groups, ids); // sub-groups, umbrella groups and English/Thai splits too, as in the Excel export
-  const appts = Object.values(state.appointments).filter(a => (a.groupIds || []).some(g => reach.has(String(g))));
-  return { groups, label, base, appts };
-}
-
-function exportCohortHTML(state, groupId) {
-  const {courses,instructors,rooms,week1Start,slots,settings}=state;
-  const sel=cohortSelection(state,groupId);
-  if(!sel.groups.length) return;
-  const {appts}=sel;
-
-  // Build week→day→slot map
-  const byWeek={};
-  appts.forEach(a=>{
-    if(!byWeek[a.weekNum]) byWeek[a.weekNum]={};
-    const k=`${a.dayIdx}_${a.timeId}`;
-    if(!byWeek[a.weekNum][k]) byWeek[a.weekNum][k]=[];
-    byWeek[a.weekNum][k].push(a);
-  });
-
-  const weeks=termWeeks(state).filter(w=>w.n>0);
-  
-
-  let rows="";
-  weeks.forEach(w=>{
-    const ws=getWeekStart(week1Start,w.n);
-    let hasContent=Object.keys(byWeek[w.n]||{}).length>0;
-    if(!hasContent) return;
-    rows+=`<tr class="week-header"><td colspan="${1+DAYS.length*slots.length}">${w.label} &mdash; ${fmt(ws)} &ndash; ${fmt(addDays(ws,DAYS.length-1))}</td></tr>
-<tr>`;
-    rows+=`<td class="slot-label"></td>`;
-    DAYS.forEach((d,di)=>{
-      const dt=slotDate(week1Start,w.n,di);
-      rows+=`<td colspan="${slots.length}" class="day-header">${d}<br><span class="date">${fmt(dt)}</span></td>`;
-    });
-    rows+="</tr><tr>";
-    rows+=`<td class="slot-label">Time</td>`;
-    DAYS.forEach((_,di)=>{
-      slots.forEach(s=>{
-        rows+=`<td class="slot-time">${s.short}<br><span class="date">${s.label}</span></td>`;
-      });
-    });
-    rows+="</tr><tr>";
-    rows+=`<td class="slot-label">Sessions</td>`;
-    DAYS.forEach((_,di)=>{
-      slots.forEach(s=>{
-        const key=`${di}_${s.id}`;
-        const cells=[...((byWeek[w.n]||{})[key]||[])].sort((x,y)=>startKey(x,slots)-startKey(y,slots));
-        if(cells.length===0){rows+=`<td class="empty"></td>`;return;}
-        const esc=v=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
-        const block=cell=>{
-          const pal=getPalette(cell.courseId,courses);
-          const instr=instructors.find(x=>x.id===cell.instructorId);
-          const room=rooms.find(x=>x.id===cell.roomId);
-          return {pal,html:`
-          <div class="code" style="color:${pal.accent}">${esc(cell.courseCode)}${cell.section?` §${esc(cell.section)}`:""}${sessionLabel(cell)?` · ${sessionLabel(cell)}`:""}</div>
-          ${customLabel(cell)?`<div class="meta">${esc(customLabel(cell))}</div>`:""}
-          <div class="name">${esc(cell.courseName)}</div>
-          ${instr?`<div class="meta">${esc(instr.name)}</div>`:""}
-          ${room?`<div class="meta">${esc(room.name)}</div>`:""}`};
-        };
-        if(cells.length===1){
-          const {pal,html}=block(cells[0]);
-          rows+=`<td class="session" style="background:${pal.bg};border-color:${pal.border}">${html}</td>`;
-        } else { // several sessions share this slot (custom times): list them in time order
-          rows+=`<td class="session multi">${cells.map(c=>{const {pal,html}=block(c);
-            return `<div class="sub" style="background:${pal.bg};border-color:${pal.border}">${html}</div>`;}).join("")}</td>`;
-        }
-      });
-    });
-    rows+="</tr>";
-  });
-
-  const html=`<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>${sel.label} — Timetable — ${settings.semester}</title>
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
-  *{box-sizing:border-box;margin:0;padding:0;}
-  body{font-family:'Outfit',sans-serif;background:#f8fafc;color:#1e293b;padding:24px;font-size:14px;}
-  h1{font-size:22px;font-weight:700;margin-bottom:4px;}
-  .subtitle{color:#64748b;font-size:13px;margin-bottom:24px;}
-  table{width:100%;border-collapse:separate;border-spacing:3px;margin-bottom:32px;}
-  td,th{padding:6px 8px;border-radius:6px;vertical-align:top;}
-  .week-header td{background:#1e293b;color:#f1f5f9;font-weight:600;font-size:12px;
-    letter-spacing:0.06em;padding:8px 10px;border-radius:6px;}
-  .day-header{background:#e2e8f0;font-weight:600;font-size:12px;text-align:center;color:#334155;}
-  .slot-label{color:#94a3b8;font-size:11px;width:60px;}
-  .multi{background:#fff;padding:4px;}
-  .sub{border:1px solid;border-radius:6px;padding:4px 6px;margin-bottom:4px;text-align:left;}
-  .sub:last-child{margin-bottom:0;}
-  .slot-time{background:#f1f5f9;font-size:10px;color:#64748b;text-align:center;
-    font-family:'JetBrains Mono',monospace;}
-  .date{font-size:9px;color:#94a3b8;font-family:'JetBrains Mono',monospace;}
-  .session{border:1px solid;border-radius:6px;min-width:110px;}
-  .code{font-family:'JetBrains Mono',monospace;font-size:9px;font-weight:600;margin-bottom:3px;}
-  .name{font-size:11px;font-weight:500;line-height:1.3;}
-  .meta{font-size:10px;color:#64748b;margin-top:2px;}
-  .empty{background:#f8fafc;}
-  @media print{body{padding:8px;}h1{font-size:16px;}}
-  .print-btn{position:fixed;top:16px;right:16px;background:#1e293b;color:#f1f5f9;
-    border:none;padding:8px 16px;border-radius:8px;cursor:pointer;font-family:inherit;
-    font-size:13px;font-weight:500;}
-  .print-btn:hover{background:#334155;}
-  @media print{.print-btn{display:none;}}
-</style>
-</head>
-<body>
-<button class="print-btn" onclick="window.print()">Print / Save PDF</button>
-<h1>${sel.label} — Timetable</h1>
-<div class="subtitle">${settings.institution} &middot; ${settings.semester} &middot; ${appts.length} sessions scheduled</div>
-<table>${rows}</table>
-</body></html>`;
-
-  const blob=new Blob([html],{type:"text/html"});
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(blob);
-  a.download=`${sel.base}-timetable.html`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-}
-
-function exportCohortCSV(state, groupId) {
-  const {instructors,rooms,groups,slots}=state;
-  const sel=cohortSelection(state,groupId);
-  if(!sel.groups.length) return;
-  const order=slots.map(x=>x.id);
-  const appts=[...sel.appts].sort((a,b)=>a.weekNum-b.weekNum||a.dayIdx-b.dayIdx||order.indexOf(a.timeId)-order.indexOf(b.timeId));
-  const rows=[["Week","Day","Slot","Time","Course Code","Section","Session","Course Name","Instructor","Room","All Groups"]];
-  appts.forEach(a=>{
-    const instr=instructors.find(x=>x.id===a.instructorId)?.name||"";
-    const room=rooms.find(x=>x.id===a.roomId)?.name||"";
-    const grps=(a.groupIds||[]).map(g=>groups.find(x=>x.id===g)?.name).filter(Boolean).join("|");
-    const slotLabel=timeLabel(a,slots);
-    rows.push([weekLabel(a.weekNum),
-      DAYS_FULL[a.dayIdx],a.timeId.toUpperCase(),slotLabel,
-      a.courseCode||"",a.section||"",sessionLabel(a),a.courseName||"",instr,room,grps]);
-  });
-  const csv=rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(",")).join("\n");
-  const blob=new Blob([csv],{type:"text/csv"});
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(blob);
-  a.download=`${sel.base}-timetable.csv`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-}
-
-
-// ── Export dropdown component ──────────────────────────────────────
-function ExportDropdown({state,filterGroups=[]}) {
-  const [open,setOpen]=useState(false);
-  const ref=useRef();
-  useEffect(()=>{
-    const h=e=>{if(ref.current&&!ref.current.contains(e.target))setOpen(false);};
-    document.addEventListener("mousedown",h);
-    return()=>document.removeEventListener("mousedown",h);
-  },[]);
-  const groups=state.groups;
-  const targets=filterGroups.filter(id=>groups.some(g=>g.id===id));
-  const targetGroup=targets.length?targets:null; // exported together as one timetable
-  const combined=targetGroup?cohortSelection(state,targetGroup):null;
-  const [xlsx,setXlsx]=useState(""); // "", "busy" or an error message
-  async function exportExcel() {
-    setXlsx("busy");
-    try { await downloadTimetableXlsx(state); setXlsx(""); setOpen(false); }
-    catch(e) { console.error(e); setXlsx("Couldn't build the Excel file. Please try again."); }
-  }
-
-  return (
-    <div ref={ref} style={{position:"relative"}}>
-      <Btn variant="outline" onClick={()=>setOpen(v=>!v)}>
-        <Icon name="download" size={15}/> Export <Icon name={open?"up":"down"} size={14}/>
-      </Btn>
-      {open&&(
-        <div style={{position:"absolute",top:"100%",right:0,marginTop:4,zIndex:50,
-          background:"var(--bg3)",border:"1px solid var(--border2)",borderRadius:"var(--r2)",
-          minWidth:220,boxShadow:"var(--shadow)",overflow:"hidden"}}>
-          <div style={{padding:"8px 12px",borderBottom:"1px solid var(--border)",
-            fontSize:13,color:"var(--muted)",fontWeight:600}}>
-            Full timetable
-          </div>
-          <button type="button" onClick={exportExcel} disabled={xlsx==="busy"}
-            style={{width:"100%",padding:"10px 14px",cursor:xlsx==="busy"?"progress":"pointer",fontSize:13,textAlign:"left",
-              background:"transparent",border:0,borderBottom:"1px solid var(--border)",color:"inherit",fontFamily:"inherit",
-              display:"flex",alignItems:"center",gap:8}}
-            onMouseEnter={e=>e.currentTarget.style.background="var(--bg4)"}
-            onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-            <span style={{fontSize:14}}>📗</span>
-            <div>
-              <div style={{fontWeight:500}}>{xlsx==="busy"?"Preparing Excel file…":"Export to Excel (.xlsx)"}</div>
-              <div style={{fontSize:11.5,color:xlsx&&xlsx!=="busy"?"var(--danger)":"var(--muted)"}}>
-                {xlsx&&xlsx!=="busy"?xlsx:"Master timetable, a sheet per group, course dates"}
-              </div>
-            </div>
-          </button>
-          <div style={{padding:"8px 12px",borderBottom:"1px solid var(--border)",
-            fontSize:13,color:"var(--muted)",fontWeight:600}}>
-            Export Cohort Timetable
-          </div>
-          {targets.length===0&&(
-            <div style={{padding:"10px 12px",fontSize:12.5,color:"var(--muted)"}}>
-              Use the group filter to select a cohort first
-            </div>
-          )}
-          {targetGroup&&targets.length>1&&(
-            <div style={{padding:"8px 14px",fontSize:12.5,color:"var(--muted)",borderBottom:"1px solid var(--border)"}}>
-              {targets.length} groups, {combined.appts.length} sessions, in one timetable. Each session appears once.
-            </div>
-          )}
-          {targetGroup&&(
-            <>
-              <div onClick={()=>{exportCohortHTML(state,targetGroup);setOpen(false);}}
-                style={{padding:"10px 14px",cursor:"pointer",fontSize:13,
-                  borderBottom:"1px solid var(--border)",display:"flex",alignItems:"center",gap:8}}
-                onMouseEnter={e=>e.currentTarget.style.background="var(--bg4)"}
-                onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-                <span style={{fontSize:14}}>🌐</span>
-                <div>
-                  <div style={{fontWeight:500}}>{targets.length>1?"All selected groups as HTML":"Export as HTML"}</div>
-                  <div style={{fontSize:11.5,color:"var(--muted)"}}>Full printable timetable · open in browser</div>
-                </div>
-              </div>
-              <div onClick={()=>{exportCohortCSV(state,targetGroup);setOpen(false);}}
-                style={{padding:"10px 14px",cursor:"pointer",fontSize:13,
-                  display:"flex",alignItems:"center",gap:8}}
-                onMouseEnter={e=>e.currentTarget.style.background="var(--bg4)"}
-                onMouseLeave={e=>e.currentTarget.style.background="transparent"}>
-                <span style={{fontSize:14}}>📊</span>
-                <div>
-                  <div style={{fontWeight:500}}>{targets.length>1?"All selected groups as CSV":"Export as CSV"}</div>
-                  <div style={{fontSize:11.5,color:"var(--muted)"}}>All sessions · open in Excel or Sheets</div>
-                </div>
-              </div>
-            </>
-          )}
-          {targets.length>1&&(
-            <div style={{borderTop:"1px solid var(--border)"}}>
-              <div style={{padding:"8px 14px 4px",fontSize:11.5,color:"var(--muted)",fontWeight:600}}>Or one file per group</div>
-              {targets.map(id=>(
-                <div key={id} style={{padding:"4px 14px 6px",fontSize:13,display:"flex",alignItems:"center",gap:8}}>
-                  <span style={{flex:1,fontWeight:500}}>{groups.find(g=>g.id===id)?.name}</span>
-                  <Btn variant="outline" size="xs" onClick={()=>{exportCohortHTML(state,id);setOpen(false);}}>HTML</Btn>
-                  <Btn variant="outline" size="xs" onClick={()=>{exportCohortCSV(state,id);setOpen(false);}}>CSV</Btn>
-                </div>
-              ))}
-            </div>
-          )}
-          {/* Export all groups */}
-          <div style={{borderTop:"1px solid var(--border)",padding:"6px 8px",display:"flex",flexWrap:"wrap",gap:4}}>
-            {groups.map(g=>(
-              <button key={g.id}
-                onClick={()=>{exportCohortHTML(state,g.id);setOpen(false);}}
-                style={{fontSize:11.5,padding:"3px 8px",borderRadius:99,cursor:"pointer",
-                  background:"var(--bg4)",border:"1px solid var(--border2)",
-                  color:"var(--muted)",fontFamily:"inherit"}}
-                onMouseEnter={e=>e.currentTarget.style.color="var(--accent)"}
-                onMouseLeave={e=>e.currentTarget.style.color="var(--muted)"}>
-                {g.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
 
 // ═══════════════════════════════════════════════════════════════════
 //  SCHEDULE TAB
@@ -840,7 +580,7 @@ function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMan
         {canEdit&&<Btn variant={selectMode?"accent":"outline"} onClick={()=>{setSelectMode(v=>!v);setSel([]);setSelWhat("");}} aria-pressed={selectMode}>{selectMode?"Done selecting":"Select"}</Btn>}
         {moveOpen&&sel.length>0&&<MoveSelectedModal state={state} ids={sel} what={moveLabel} days={days} onMove={onMove} onClose={()=>setMoveOpen(false)}/>}
         <GroupPicker groups={state.groups} value={filterGroups} onChange={setFilterGroups} compact noneLabel="All groups" placeholder="All groups" style={{width:260,maxWidth:"100%"}}/>
-        <ExportDropdown state={state} filterGroups={filterGroups}/>
+        <ExportButton state={state} filterGroups={filterGroups}/>
       </div>
       {selectMode&&(
         <div className="no-print" role="toolbar" aria-label="Selected sessions" style={{padding:"8px 16px",borderBottom:"1px solid var(--border)",background:"var(--accent-soft)",display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",flexShrink:0}}>
@@ -961,9 +701,9 @@ function DashboardTab({state,conflicts}) {
   // Load per instructor
   const byInstructor=instructors.map(i=>({
     ...i,
-    count:apptList.filter(a=>a.instructorId===i.id).length,
+    ...instructorLoad(appointments,i.id),
     pal:paletteById(i.colorId),
-  })).sort((a,b)=>b.count-a.count);
+  })).sort((a,b)=>b.peak-a.peak||b.total-a.total);
 
   // Sessions by day
   const byDay=DAYS.map((d,i)=>({day:d,count:apptList.filter(a=>a.dayIdx===i).length}));
@@ -990,12 +730,12 @@ function DashboardTab({state,conflicts}) {
         <StatCard label="Conflicts" value={conflictCount}
           color={conflictCount>0?"var(--danger)":"var(--ok)"}
           sub={conflictCount===0?"All clear":"Need attention"}/>
-        <StatCard label="Instructors" value={instructors.length} sub={`${instructors.filter(i=>i.available).length} available`}/>
+        <StatCard label="Instructors" value={instructors.length} sub={`${instructors.filter(i=>i.available!==false).length} available`}/>
         <StatCard label="Rooms" value={rooms.length} sub={`${rooms.length} venues`}/>
         <StatCard label="Courses" value={courses.length} sub={`${groups.length} student groups`}/>
       </div>
 
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14,marginBottom:20}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,320px),1fr))",gap:14,marginBottom:20}}>
         {/* Sessions by day */}
         <div style={{background:"var(--bg2)",border:"1px solid var(--border)",borderRadius:"var(--r2)",padding:14}}>
           <div style={{fontSize:14,fontWeight:600,marginBottom:12,color:"var(--text)"}}>
@@ -1019,24 +759,20 @@ function DashboardTab({state,conflicts}) {
           <div style={{fontSize:14,fontWeight:600,marginBottom:12,color:"var(--text)"}}>
             Instructor load
           </div>
+          <div style={{fontSize:13,color:"var(--muted)",margin:"-8px 0 12px"}}>Sessions in each person's busiest week, against their weekly maximum.</div>
           {!byInstructor.length&&<div style={{fontSize:14,color:"var(--muted)"}}>No instructors in this term yet.</div>}
           {byInstructor.map(i=>{
-            const pct=i.maxLoad?Math.min((i.count/i.maxLoad)*100,100):0;
+            const max=Number(i.maxLoad)||0, over=max>0&&i.peak>max, pct=max?Math.min((i.peak/max)*100,100):0;
             return (
-              <div key={i.id} style={{marginBottom:8}}>
-                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:3}}>
-                  <span style={{fontSize:11.5,color:"var(--text)",
-                    whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",maxWidth:"70%"}}>
-                    {i.name.split(" ").slice(-1)[0]}
-                  </span>
-                  <span style={{fontSize:11,fontFamily:"var(--mono)",
-                    color:pct>90?"var(--danger)":pct>70?"var(--warn)":"var(--muted)"}}>
-                    {i.count}/{i.maxLoad}
+              <div key={i.id} style={{marginBottom:10}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:8,marginBottom:3,fontSize:13}}>
+                  <span style={{color:"var(--text)",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",minWidth:0}}>{i.name}{i.available===false?" (away)":""}</span>
+                  <span style={{color:over?"var(--danger)":"var(--muted)",whiteSpace:"nowrap",fontWeight:over?600:400}}>
+                    {i.total?`${i.peak}${max?` of ${max}`:""} a week${over?`, over in ${weeksLabel(i.peakWeeks)}`:""} · ${i.total} in all`:"None yet"}
                   </span>
                 </div>
-                <div style={{background:"var(--bg4)",borderRadius:3,height:4,overflow:"hidden"}}>
-                  <div style={{width:`${pct}%`,height:"100%",borderRadius:3,transition:"width 0.5s",
-                    background:pct>90?"var(--danger)":pct>70?"var(--warn)":i.pal.accent}}/>
+                <div aria-hidden="true" style={{background:"var(--bg4)",borderRadius:3,height:4,overflow:"hidden"}}>
+                  <div style={{width:`${pct}%`,height:"100%",borderRadius:3,background:over?"var(--danger)":i.pal.accent}}/>
                 </div>
               </div>
             );
@@ -1232,7 +968,7 @@ function CSVImportModal({state,setState,toast,onClose}) {
       }
     });
 
-    setState(s=>({...s,courses:newCourses,instructors:newInstructors,groups:newGroups}));
+    setState(s=>({...s,courses:newCourses,instructors:newInstructors,groups:newGroups}),"imported courses from CSV",`${newCourses.length-state.courses.length} new`);
     setParseResult({addedCourses,addedInstructors,addedGroups,total:rows.length});
     toast(`Imported: ${addedCourses} courses, ${addedInstructors} instructors, ${addedGroups} groups`,"ok");
     setStep("done");
@@ -1409,11 +1145,11 @@ function CoursesTab({state,setState,toast}) {
       setState(s=>({...s,
         courses:s.courses.map(c=>c.id===form.id?form:c),
         appointments:{...s.appointments,...apptUpdates},
-      }));
+      }),"updated course",`${form.code} ${form.name}`);
       toast("Course updated","ok");
     } else {
       const id=uid();
-      setState(s=>({...s,courses:[...s.courses,{...form,id}]}));
+      setState(s=>({...s,courses:[...s.courses,{...form,id}]}),"added course",`${form.code} ${form.name}`);
       toast("Course added","ok");
     }
     setEditing(null);
@@ -1447,8 +1183,8 @@ function CoursesTab({state,setState,toast}) {
             const pal=paletteById(c.colorId);
             const sessions=Object.values(state.appointments).filter(a=>a.courseId===c.id).length;
             return (
-              <div key={c.id} onClick={()=>setEditing({...c})}
-                style={{padding:"10px 14px",borderBottom:"1px solid var(--border)",
+              <button type="button" key={c.id} onClick={()=>setEditing({...c})}
+                className="list-row" aria-current={editing?.id===c.id||undefined} style={{padding:"10px 14px",borderBottom:"1px solid var(--border)",
                   cursor:"pointer",background:editing?.id===c.id?"var(--bg3)":"transparent",
                   borderLeft:`3px solid ${editing?.id===c.id?pal.accent:"transparent"}`,
                   transition:"all 0.12s"}}>
@@ -1460,7 +1196,7 @@ function CoursesTab({state,setState,toast}) {
                 </div>
                 <div style={{fontSize:13,fontWeight:500,color:"var(--text)"}}>{c.name}</div>
                 <div style={{fontSize:11.5,color:"var(--muted)",marginTop:2}}>{c.credits} credits</div>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -1545,6 +1281,23 @@ function SectionsEditor({form,set,instructors,groups,rooms,appointments}) {
   );
 }
 
+/** Pick a colour. The chosen one has a ring and a tick, so it shows in both themes and without relying on colour. */
+function Swatches({value,onChange}) {
+  return (
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:4}}>
+      {PALETTE.map(p=>{
+        const on=value===p.id;
+        return (
+          <button key={p.id} type="button" aria-label={p.id[0].toUpperCase()+p.id.slice(1)} aria-pressed={on} title={p.id[0].toUpperCase()+p.id.slice(1)} onClick={()=>onChange(p.id)}
+            style={{width:30,height:30,borderRadius:"50%",background:p.accent,color:"#fff",display:"grid",placeItems:"center",boxShadow:on?"0 0 0 2px var(--bg2), 0 0 0 4px var(--text)":"none"}}>
+            {on&&<Icon name="check" size={15} style={{strokeWidth:3}}/>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function CourseEditor({form,setForm,instructors,groups,rooms,appointments,onSave,onDelete,onClose}) {
   const set=(k,v)=>setForm(f=>({...f,[k]:v}));
   const pal=paletteById(form.colorId);
@@ -1587,16 +1340,7 @@ function CourseEditor({form,setForm,instructors,groups,rooms,appointments,onSave
       </Field>
       <SectionsEditor form={form} set={set} instructors={instructors} groups={groups} rooms={rooms} appointments={appointments}/>
       <Field label="Color">
-        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:4}}>
-          {PALETTE.map(p=>(
-            <button key={p.id} onClick={()=>set("colorId",p.id)}
-              style={{width:28,height:28,borderRadius:"50%",background:p.accent,
-                border:`2px solid ${form.colorId===p.id?"white":"transparent"}`,
-                outline:`2px solid ${form.colorId===p.id?p.accent:"transparent"}`,
-                cursor:"pointer",transition:"all 0.1s"}}>
-            </button>
-          ))}
-        </div>
+        <Swatches value={form.colorId} onChange={v=>set("colorId",v)}/>
         <div style={{marginTop:8,padding:"8px 12px",borderRadius:"var(--r)",
           background:pal.bg,border:`1px solid ${pal.border}`,
           fontSize:12.5,color:pal.accent}}>
@@ -1633,10 +1377,10 @@ function InstructorsPanel({state,setState,toast}) {
 
   function save(form) {
     if(form.id) {
-      setState(s=>({...s,instructors:s.instructors.map(i=>i.id===form.id?form:i)}));
+      setState(s=>({...s,instructors:s.instructors.map(i=>i.id===form.id?form:i)}),"updated instructor",form.name);
       toast("Instructor updated","ok");
     } else {
-      setState(s=>({...s,instructors:[...s.instructors,{...form,id:uid()}]}));
+      setState(s=>({...s,instructors:[...s.instructors,{...form,id:uid()}]}),"added instructor",form.name);
       toast("Instructor added","ok");
     }
     setEditing(null);
@@ -1662,8 +1406,8 @@ function InstructorsPanel({state,setState,toast}) {
             const pal=paletteById(i.colorId);
             const sessions=Object.values(appointments).filter(a=>a.instructorId===i.id).length;
             return (
-              <div key={i.id} onClick={()=>setEditing({...i})}
-                style={{padding:"10px 12px",borderBottom:"1px solid var(--border)",
+              <button type="button" key={i.id} onClick={()=>setEditing({...i})}
+                className="list-row" aria-current={editing?.id===i.id||undefined} style={{padding:"10px 12px",borderBottom:"1px solid var(--border)",
                   cursor:"pointer",background:editing?.id===i.id?"var(--bg3)":"transparent",
                   borderLeft:`3px solid ${editing?.id===i.id?pal.accent:"transparent"}`}}>
                 <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:3}}>
@@ -1677,14 +1421,14 @@ function InstructorsPanel({state,setState,toast}) {
                       whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{i.name}</div>
                     <div style={{fontSize:11,color:"var(--muted)"}}>{i.dept}</div>
                   </div>
-                  <Badge color={i.available?"green":"red"}>{i.available?"Active":"Away"}</Badge>
+                  <Badge color={i.available===false?"red":"green"}>{i.available===false?"Away":"Active"}</Badge>
                 </div>
                 <div style={{fontSize:11,color:"var(--muted2)",display:"flex",gap:8}}>
                   <span>{sessions} sessions</span>
                   <span>·</span>
-                  <span>Max {i.maxLoad}</span>
+                  <span>Max {i.maxLoad} a week</span>
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -1704,7 +1448,7 @@ function InstructorsPanel({state,setState,toast}) {
           </Field>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
             <Field label="Email">
-              <input value={editing.email} onChange={e=>setEditing(f=>({...f,email:e.target.value}))} type="email"/>
+              <input value={editing.email||""} onChange={e=>setEditing(f=>({...f,email:e.target.value}))} type="email"/>
             </Field>
             <Field label="Department">
               <input value={editing.dept} onChange={e=>setEditing(f=>({...f,dept:e.target.value}))}/>
@@ -1714,7 +1458,7 @@ function InstructorsPanel({state,setState,toast}) {
                 onChange={e=>setEditing(f=>({...f,maxLoad:+e.target.value}))}/>
             </Field>
             <Field label="Status">
-              <select value={editing.available?"true":"false"}
+              <select value={editing.available===false?"false":"true"}
                 onChange={e=>setEditing(f=>({...f,available:e.target.value==="true"}))}>
                 <option value="true">Available</option>
                 <option value="false">Away / Unavailable</option>
@@ -1722,14 +1466,7 @@ function InstructorsPanel({state,setState,toast}) {
             </Field>
           </div>
           <Field label="Color">
-            <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:4}}>
-              {PALETTE.map(p=>(
-                <button key={p.id} onClick={()=>setEditing(f=>({...f,colorId:p.id}))}
-                  style={{width:24,height:24,borderRadius:"50%",background:p.accent,
-                    border:`2px solid ${editing.colorId===p.id?"white":"transparent"}`,cursor:"pointer"}}>
-                </button>
-              ))}
-            </div>
+            <Swatches value={editing.colorId} onChange={v=>setEditing(f=>({...f,colorId:v}))}/>
           </Field>
           <Field label="Weekly Availability" hint="Click cells to mark when this instructor can teach">
             <AvailabilityGrid
@@ -1752,10 +1489,10 @@ function RoomsPanel({state,setState,toast}) {
 
   function save(form) {
     if(form.id) {
-      setState(s=>({...s,rooms:s.rooms.map(r=>r.id===form.id?form:r)}));
+      setState(s=>({...s,rooms:s.rooms.map(r=>r.id===form.id?form:r)}),"updated room",form.name);
       toast("Room updated","ok");
     } else {
-      setState(s=>({...s,rooms:[...s.rooms,{...form,id:uid()}]}));
+      setState(s=>({...s,rooms:[...s.rooms,{...form,id:uid()}]}),"added room",form.name);
       toast("Room added","ok");
     }
     setEditing(null);
@@ -1781,8 +1518,8 @@ function RoomsPanel({state,setState,toast}) {
           {rooms.map(r=>{
             const tc=typeColors[r.type]||"muted";
             return (
-              <div key={r.id} onClick={()=>setEditing({...r})}
-                style={{padding:"10px 12px",borderBottom:"1px solid var(--border)",cursor:"pointer",
+              <button type="button" key={r.id} onClick={()=>setEditing({...r})}
+                className="list-row" aria-current={editing?.id===r.id||undefined} style={{padding:"10px 12px",borderBottom:"1px solid var(--border)",cursor:"pointer",
                   background:editing?.id===r.id?"var(--bg3)":"transparent"}}>
                 <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:2}}>
                   <span style={{fontSize:12.5,fontWeight:500}}>{r.name}</span>
@@ -1791,7 +1528,7 @@ function RoomsPanel({state,setState,toast}) {
                 <div style={{fontSize:11.5,color:"var(--muted)"}}>
                   {r.building} · {r.capacity} seats
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -1839,10 +1576,10 @@ function GroupsPanel({state,setState,toast}) {
 
   function save(form) {
     if(form.id) {
-      setState(s=>({...s,groups:s.groups.map(g=>g.id===form.id?form:g)}));
+      setState(s=>({...s,groups:s.groups.map(g=>g.id===form.id?form:g)}),"updated group",form.name);
       toast("Group updated","ok");
     } else {
-      setState(s=>({...s,groups:[...s.groups,{...form,id:uid()}]}));
+      setState(s=>({...s,groups:[...s.groups,{...form,id:uid()}]}),"added group",form.name);
       toast("Group added","ok");
     }
     setEditing(null);
@@ -1860,14 +1597,14 @@ function GroupsPanel({state,setState,toast}) {
     const children=noKids?[]:groups.filter(x=>x.parentId===g.id);
     return (
       <div>
-        <div onClick={()=>setEditing({...g})}
-          style={{padding:`8px 12px`,paddingLeft:12+depth*16,borderBottom:"1px solid var(--border)",
+        <button type="button" onClick={()=>setEditing({...g})}
+          className="list-row" aria-current={editing?.id===g.id||undefined} style={{padding:`8px 12px`,paddingLeft:12+depth*16,borderBottom:"1px solid var(--border)",
             cursor:"pointer",background:editing?.id===g.id?"var(--bg3)":"transparent",
             display:"flex",alignItems:"center",gap:6}}>
           <span style={{fontSize:11.5,color:"var(--muted2)"}}>{depth>0?"↳":"•"}</span>
           <span style={{fontSize:12.5,fontWeight:depth===0?600:400}}>{g.name}</span>
           {g.size&&<span style={{fontSize:11,color:"var(--muted2)",marginLeft:"auto"}}>{g.size} students</span>}
-        </div>
+        </button>
         {children.map(c=><GroupNode key={c.id} g={c} depth={depth+1}/>)}
       </div>
     );
@@ -1938,132 +1675,29 @@ function GroupsPanel({state,setState,toast}) {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-//  INSTRUCTOR VIEW TAB
-// ═══════════════════════════════════════════════════════════════════
-function InstructorTab({state,onApptClick}) {
-  const {instructors,appointments,courses,rooms,groups,week1Start,slots}=state;
-  const [selInstructor,setSelInstructor]=useState(instructors[0]?.id||"");
-  const [selWeek,setSelWeek]=useState(1);
-  const instr=instructors.find(x=>x.id===selInstructor);
-  const days=DAYS.slice(0,Object.values(appointments).some(x=>x.dayIdx>=5)?DAYS.length:5);
-
-  const myAppts=Object.values(appointments).filter(a=>a.instructorId===selInstructor&&a.weekNum===selWeek);
-  const apptMap={};
-  myAppts.forEach(a=>{const k=`${a.dayIdx}_${a.timeId}`;if(!apptMap[k])apptMap[k]=[];apptMap[k].push(a);});
-
-  function downloadCSV() {
-    const all=Object.values(appointments).filter(a=>a.instructorId===selInstructor);
-    const rows=[["Week","Day","Slot","Course","Code","Section","Session","Room","Groups"]];
-    all.sort((a,b)=>a.weekNum-b.weekNum||a.dayIdx-b.dayIdx).forEach(a=>{
-      const room=rooms.find(r=>r.id===a.roomId)?.name||"TBD";
-      const grps=a.groupIds?.map(g=>groups.find(x=>x.id===g)?.name).filter(Boolean).join(", ")||"";
-      rows.push([weekLabel(a.weekNum),DAYS_FULL[a.dayIdx],
-        timeLabel(a,slots),a.courseName,a.courseCode,a.section||"",sessionLabel(a),room,grps]);
-    });
-    const csv=rows.map(r=>r.map(c=>`"${c}"`).join(",")).join("\n");
-    const a=document.createElement("a");
-    a.href="data:text/csv;charset=utf-8,"+encodeURIComponent(csv);
-    a.download=`${instr?.name||"instructor"}-schedule.csv`;
-    a.click();
-  }
-
-  if(!instructors.length) return (
-    <div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100%",color:"var(--muted)"}}>
-      No instructors yet. Add them in Instructors & rooms.
-    </div>
-  );
-
-  return (
-    <div style={{display:"flex",flexDirection:"column",height:"100%"}}>
-      <div style={{padding:"10px 14px",borderBottom:"1px solid var(--border)",
-        display:"flex",alignItems:"center",gap:10,flexShrink:0,flexWrap:"wrap"}}>
-        <SearchSelect label="Instructor" value={selInstructor} onChange={setSelInstructor} style={{width:240,maxWidth:"100%"}} placeholder="Choose an instructor" options={instructors.map(i=>({value:i.id,label:i.name}))}/>
-        <select value={selWeek} onChange={e=>setSelWeek(+e.target.value)} style={{width:130}}>
-          {termWeeks(state).map(w=><option key={w.n} value={w.n}>{w.label}</option>)}
-        </select>
-        {instr&&(
-          <Badge color={instr.available?"green":"red"}>{instr.available?"Available":"Away"}</Badge>
-        )}
-        <div style={{flex:1}}/>
-        <Btn variant="outline" onClick={downloadCSV}><Icon name="download" size={15}/> Export CSV</Btn>
-      </div>
-      {instr&&(
-        <div style={{padding:"8px 14px",borderBottom:"1px solid var(--border)",flexShrink:0,
-          display:"flex",alignItems:"center",gap:12,background:"var(--bg2)"}}>
-          <div style={{width:32,height:32,borderRadius:"50%",
-            background:paletteById(instr.colorId).bg,
-            border:`1px solid ${paletteById(instr.colorId).border}`,
-            display:"flex",alignItems:"center",justifyContent:"center",
-            fontSize:11.5,fontWeight:700,color:paletteById(instr.colorId).accent}}>
-            {initials(instr.name)}
-          </div>
-          <div>
-            <div style={{fontSize:13,fontWeight:600}}>{instr.name}</div>
-            <div style={{fontSize:11.5,color:"var(--muted)"}}>{instr.dept} · {instr.email}</div>
-          </div>
-          <div style={{marginLeft:"auto",fontSize:11.5,color:"var(--muted)"}}>
-            {Object.values(appointments).filter(a=>a.instructorId===selInstructor).length} total sessions · max {instr.maxLoad}/week
-          </div>
-        </div>
-      )}
-      <div style={{flex:1,overflowY:"auto",overflowX:"auto",padding:16,minHeight:0,WebkitOverflowScrolling:"touch"}}>
-        <table className="sheet" style={{minWidth:900}}>
-          <thead>
-            <tr>
-              <th className="period"><span className="sr-only">Period</span></th>
-              {days.map((d,di)=>(
-                <th key={di} className={iso(slotDate(week1Start,selWeek,di))===iso(new Date())?"today":undefined}>
-                  <div>{d}</div>
-                  <div style={{fontFamily:"var(--mono)",fontSize:13,fontWeight:500,color:"var(--muted)"}}>{fmt(slotDate(week1Start,selWeek,di))}</div>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {slots.map(slot=>(
-              <tr key={slot.id}>
-                <th scope="row" className="period" style={{textAlign:"left"}}>
-                  <div className="period-name">{slot.short}</div>
-                  <div className="period-time">{slot.label}</div>
-                </th>
-                {days.map((_,di)=>(
-                  <td key={di} className="cell readonly">
-                    {(apptMap[`${di}_${slot.id}`]||[]).map(a=>(
-                      <ApptChip key={a.id} appt={a} courses={courses}
-                        instructors={instructors} rooms={rooms} onClick={onApptClick} conflicts={[]}/>
-                    ))}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-// ═══════════════════════════════════════════════════════════════════
 //  CHANGELOG TAB
 // ═══════════════════════════════════════════════════════════════════
-function ChangelogTab({log,versions,canEdit,onRestore,termName}) {
+function ChangelogTab({log,versions,canEdit,isAdmin,onRestore,termName}) {
+  const days=useMemo(()=>byDay(log),[log]);
   return (
     <div style={{padding:16,overflowY:"auto",minHeight:0,WebkitOverflowScrolling:"touch",overscrollBehavior:"contain",flex:1}}>
-      <VersionsPanel versions={versions} canEdit={canEdit} onRestore={onRestore} defaultName={termName}/>
-      <h2 style={{fontSize:15,fontWeight:700,marginBottom:12}}>Activity log</h2>
-      {!log.length&&<div style={{fontSize:14,color:"var(--muted2)"}}>No activity yet</div>}
-      {[...log].reverse().map((e,i)=>(
-        <div key={i} style={{display:"flex",gap:10,marginBottom:8,paddingBottom:8,
-          borderBottom:"1px solid var(--border)"}}>
-          <div style={{fontSize:11,color:"var(--muted2)",fontFamily:"var(--mono)",
-            whiteSpace:"nowrap",paddingTop:1,minWidth:80}}>
-            {new Date(e.at).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})}
-          </div>
-          <div style={{flex:1}}>
-            <span style={{fontSize:11.5,fontWeight:500,color:"var(--text)"}}>{e.action}</span>
-            {e.detail&&<span style={{fontSize:11.5,color:"var(--muted)"}}> — {e.detail}</span>}
-          </div>
-        </div>
+      <VersionsPanel versions={versions} canEdit={canEdit} canDelete={isAdmin} onRestore={onRestore} defaultName={termName}/>
+      <h2 style={{fontSize:16,fontWeight:700,marginBottom:12}}>What changed</h2>
+      {!days.length&&<div style={{fontSize:14,color:"var(--muted)"}}>Nothing yet. Changes to the timetable show up here.</div>}
+      {days.map(d=>(
+        <section key={d.day} aria-label={d.day} style={{marginBottom:18,maxWidth:760}}>
+          <h3 style={{fontSize:14,fontWeight:600,color:"var(--muted)",paddingBottom:6,borderBottom:"1px solid var(--border2)"}}>{d.day}</h3>
+          {d.items.map((e,i)=>(
+            <div key={i} style={{display:"flex",gap:12,padding:"9px 0",borderBottom:"1px solid var(--border)",fontSize:14}}>
+              <span style={{color:"var(--muted)",fontFamily:"var(--mono)",fontSize:13,paddingTop:1}}>{new Date(e.at).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})}</span>
+              <div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}>
+                <span style={{fontWeight:600}}>{e.action}</span>
+                {e.detail&&<span style={{color:"var(--muted)"}}> · {e.detail}</span>}
+                {e.by&&<div style={{color:"var(--muted)",fontSize:13}}>{e.by}</div>}
+              </div>
+            </div>
+          ))}
+        </section>
       ))}
     </div>
   );
@@ -2072,26 +1706,46 @@ function ChangelogTab({log,versions,canEdit,onRestore,termName}) {
 // ═══════════════════════════════════════════════════════════════════
 //  SETTINGS TAB
 // ═══════════════════════════════════════════════════════════════════
-function SettingsTab({state,setState,toast}) {
-  const {settings,week1Start,slots}=state;
-  const [form,setForm]=useState({...settings,weeks:termWeekCount(state),week1Start,slots:[...slots]});
+function SettingsTab({state,setState,toast,isAdmin}) {
+  const {settings,slots}=state;
+  // Only what this person has changed is kept here. Everything else follows the term, so saving never puts old values back.
+  const [edits,setEdits]=useState({});
+  const [moves,setMoves]=useState({});         // removed slot → the slot its classes go to
+  const [removing,setRemoving]=useState(null); // the slot being removed while it still has classes
+  const form={institution:settings.institution||"",semester:settings.semester||"",weeks:termWeekCount(state),week1Start:state.week1Start,slots,...edits};
+  const change=(k,v)=>setEdits(e=>({...e,[k]:v}));
+  const dirty=Object.keys(edits).length>0;
   const formWeeks=Math.round(Number(form.weeks));
   const weeksValid=formWeeks>=1&&formWeeks<=MAX_WEEKS;
+  const mondayValid=isMonday(form.week1Start);
+  const nearestMonday=form.week1Start&&!mondayValid?mondayOf(parseISO(form.week1Start)):null;
   const lateCount=weeksValid?Object.values(state.appointments||{}).filter(a=>a&&a.weekNum>formWeeks).length:0;
 
   function save() {
     if(!weeksValid){toast(`Weeks in term must be between 1 and ${MAX_WEEKS}`,"error");return;}
-    // keep the other term settings (such as the teaching days and times from the Conflicts tab)
-    setState(s=>({...s,settings:{...s.settings,institution:form.institution,semester:form.semester,logo:form.logo,weeks:formWeeks},
-      week1Start:form.week1Start,slots:form.slots}));
-    toast("Settings saved","ok");
+    if(!mondayValid){toast("Week 1 has to start on a Monday","error");return;}
+    const probe="slots" in edits?replaceSlots(state,form.slots,moves):{stuck:0,moved:0};
+    if(probe.stuck){toast(`${probe.stuck} session${probe.stuck===1?" is":"s are"} in a time slot you removed. Put the slot back, or remove it again and choose where they go.`,"error",8000);return;}
+    const label={institution:"institution",semester:"semester",weeks:"weeks in term",week1Start:"week 1 date",slots:"time slots"};
+    setState(s=>{
+      const base="slots" in edits?replaceSlots(s,form.slots,moves).state:s;
+      const own=Object.fromEntries(["institution","semester"].filter(k=>k in edits).map(k=>[k,edits[k]]));
+      if("weeks" in edits) own.weeks=formWeeks;
+      return {...base,settings:{...base.settings,...own},...("week1Start" in edits?{week1Start:edits.week1Start}:{})};
+    },"changed settings",Object.keys(edits).map(k=>label[k]).join(", "));
+    setEdits({}); setMoves({});
+    toast(probe.moved?`Settings saved, and ${probe.moved} session${probe.moved===1?"":"s"} moved. Check the Conflicts tab for new clashes. You can undo it.`:"Settings saved","ok",probe.moved?7000:undefined);
   }
 
-  function addSlot() {
-    setForm(f=>({...f,slots:[...f.slots,{id:uid(),label:"",short:""}]}));
-  }
-  function removeSlot(id) {
-    setForm(f=>({...f,slots:f.slots.filter(s=>s.id!==id)}));
+  const setSlot=(id,patch)=>change("slots",form.slots.map(x=>x.id===id?{...x,...patch}:x));
+  const dropSlot=id=>change("slots",form.slots.filter(x=>x.id!==id));
+  // Classes in this slot now, plus those already on their way here from another removed slot.
+  const inSlot=id=>slotUse(state.appointments,id)+Object.keys(moves).filter(k=>k!==id&&!form.slots.some(x=>x.id===k)&&destination(k,moves,form.slots)===id).reduce((n,k)=>n+slotUse(state.appointments,k),0);
+  function removeSlot(x) {
+    const n=inSlot(x.id);
+    if(!n) return dropSlot(x.id);
+    if(form.slots.length<2){toast(`${n} session${n===1?" uses":"s use"} this slot, and it is the only one. Add another slot first.`,"warn",6000);return;}
+    setRemoving({slot:x,n,to:form.slots.find(y=>y.id!==x.id).id});
   }
 
   function addHoliday() {
@@ -2111,7 +1765,7 @@ function SettingsTab({state,setState,toast}) {
     const blob=new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
     const a=document.createElement("a");
     a.href=URL.createObjectURL(blob);
-    a.download="timetable-export.json";
+    a.download=`${fileName(state.settings.semester||"kronos")}-${iso(new Date())}.json`;
     a.click();
   }
   function importData(e) {
@@ -2121,11 +1775,12 @@ function SettingsTab({state,setState,toast}) {
     const reader=new FileReader();
     reader.onload=async ev=>{
       try {
-        const data=sanitizeState(JSON.parse(ev.target.result));
-        if(!data||typeof data!=="object") throw new Error("bad file");
+        const raw=JSON.parse(ev.target.result);
+        if(!raw||typeof raw!=="object"||Array.isArray(raw)||!(raw.appointments||raw.courses||raw.slots)) throw new Error("not a Kronos file");
+        const data=sanitizeState(raw);
         const have=Object.keys(state.appointments||{}).length+state.courses.length;
         if(have&&!await askConfirm({title:"Replace this term's data?",message:"Importing replaces everything in this term with the contents of the file.",detail:`Now: ${Object.keys(state.appointments||{}).length} sessions and ${state.courses.length} courses. In the file: ${Object.keys(data.appointments||{}).length} sessions and ${(data.courses||[]).length} courses. You can undo it afterwards.`,confirmLabel:"Replace data"})) return;
-        setState({...data,settings:{...data.settings,semester:state.settings.semester||data.settings?.semester||""}},"imported data"); // the term keeps its own name
+        setState({...data,changelog:state.changelog,settings:{...data.settings,semester:state.settings.semester||data.settings?.semester||""}},"imported data",file.name); // the term keeps its own name
         toast("Data imported successfully. You can undo it.","ok");
       } catch { toast("Invalid file format","error"); }
     };
@@ -2134,7 +1789,7 @@ function SettingsTab({state,setState,toast}) {
   async function resetData() {
     const n=Object.keys(state.appointments||{}).length;
     if(await askConfirm({title:"Clear this whole term?",message:"Courses, instructors, rooms, groups, holidays and all sessions will be removed.",detail:`${n} session${n===1?"":"s"} will be deleted. You can undo this right after, while this page stays open.`,confirmLabel:"Clear term"})) {
-      setState(emptyState(state.settings.semester),"cleared term");
+      setState({...emptyState(state.settings.semester),changelog:state.changelog},"cleared term");
       toast("Term cleared. You can undo it.","warn");
     }
   }
@@ -2146,18 +1801,24 @@ function SettingsTab({state,setState,toast}) {
         <div style={{fontSize:13.5,fontWeight:600,color:"var(--muted)",
   marginBottom:12}}>Institution</div>
         <Field label="Institution Name">
-          <input value={form.institution} onChange={e=>setForm(f=>({...f,institution:e.target.value}))}/>
+          <input value={form.institution} onChange={e=>change("institution",e.target.value)}/>
         </Field>
         <Field label="Semester Label">
-          <input value={form.semester} onChange={e=>setForm(f=>({...f,semester:e.target.value}))}/>
+          <input value={form.semester} onChange={e=>change("semester",e.target.value)}/>
         </Field>
-        <Field label="Week 1 Start Date" hint="Orientation = 1 week before this date">
-          <input type="date" value={form.week1Start} onChange={e=>setForm(f=>({...f,week1Start:e.target.value}))}/>
+        <Field label="Week 1 Start Date" hint="A Monday. Orientation is the week before it.">
+          <input type="date" value={form.week1Start||""} onChange={e=>change("week1Start",e.target.value)}/>
         </Field>
+        {!mondayValid&&(
+          <div className="callout bad" role="alert" style={{marginBottom:14,display:"flex",gap:10,alignItems:"center",flexWrap:"wrap"}}>
+            <span style={{flex:1,minWidth:200}}>{form.week1Start?`${fmtLong(parseISO(form.week1Start))} isn't a Monday, so every class would show under the wrong date.`:"Choose the Monday that week 1 starts on."}</span>
+            {nearestMonday&&<Btn variant="outline" onClick={()=>change("week1Start",iso(nearestMonday))}>Use {fmtLong(nearestMonday)}</Btn>}
+          </div>
+        )}
         <Field label="Weeks in term" hint={weeksValid
-          ? `Week 1 to week ${formWeeks}${form.week1Start?`, ending ${fmtLong(slotDate(form.week1Start,formWeeks,5))}`:""}. The schedule, course plan, Conflicts tab and Excel export use this.`
+          ? `Week 1 to week ${formWeeks}${mondayValid?`, ending ${fmtLong(slotDate(form.week1Start,formWeeks,5))}`:""}. The schedule, course plan, Conflicts tab and Excel export use this.`
           : `Enter a number from 1 to ${MAX_WEEKS}.`}>
-          <input type="number" min={1} max={MAX_WEEKS} step={1} value={form.weeks} onChange={e=>setForm(f=>({...f,weeks:e.target.value}))} style={{width:110}}/>
+          <input type="number" min={1} max={MAX_WEEKS} step={1} value={form.weeks} onChange={e=>change("weeks",e.target.value)} style={{width:110}}/>
         </Field>
         {lateCount>0&&<div className="callout warn" style={{marginBottom:8}}>{lateCount} session{lateCount===1?" is":"s are"} scheduled after week {formWeeks}. They stay in the timetable and show up on the Conflicts tab so you can move or delete them.</div>}
       </div>
@@ -2167,18 +1828,35 @@ function SettingsTab({state,setState,toast}) {
           <div style={{fontSize:13.5,fontWeight:600,color:"var(--muted)"}}>
             Time Slots
           </div>
-          <Btn variant="outline" size="xs" onClick={addSlot}>+ Add Slot</Btn>
+          <Btn variant="outline" size="xs" onClick={()=>change("slots",[...form.slots,{id:uid(),label:"",short:""}])}>+ Add Slot</Btn>
         </div>
-        {form.slots.map((s,i)=>(
-          <div key={s.id} style={{display:"flex",gap:8,marginBottom:8,alignItems:"center"}}>
-            <input value={s.short} placeholder="Label (e.g. Morning)"
-              onChange={e=>setForm(f=>({...f,slots:f.slots.map((sl,j)=>j===i?{...sl,short:e.target.value}:sl)}))}
-              style={{width:110}}/>
-            <input value={s.label} placeholder="Time (e.g. 09:00 – 12:00)"
-              onChange={e=>setForm(f=>({...f,slots:f.slots.map((sl,j)=>j===i?{...sl,label:e.target.value}:sl)}))}/>
-            <Btn variant="danger" size="xs" onClick={()=>removeSlot(s.id)}>Remove</Btn>
+        {form.slots.map(x=>(
+          <div key={x.id} style={{display:"flex",gap:8,marginBottom:8,alignItems:"center"}}>
+            <input value={x.short||""} aria-label="Slot name" placeholder="Label (e.g. Morning)" onChange={e=>setSlot(x.id,{short:e.target.value})} style={{width:110}}/>
+            <input value={x.label||""} aria-label="Slot times" placeholder="Time (e.g. 09:00 – 12:00)" onChange={e=>setSlot(x.id,{label:e.target.value})}/>
+            <Btn variant="danger" size="xs" onClick={()=>removeSlot(x)} label={`Remove ${x.short||x.label||"slot"}`}>Remove</Btn>
           </div>
         ))}
+        {slots.filter(x=>!form.slots.some(y=>y.id===x.id)&&slotUse(state.appointments,x.id)>0).map(x=>{
+          const to=form.slots.find(y=>y.id===destination(x.id,moves,form.slots));
+          return <div key={x.id} className="callout warn" style={{marginBottom:8}}>When you save, {slotUse(state.appointments,x.id)} session{slotUse(state.appointments,x.id)===1?"":"s"} in {x.short||x.label} {to?`move to ${to.short||to.label}`:"have nowhere to go"}.</div>;
+        })}
+        {removing&&(
+          <Modal title={`Remove ${removing.slot.short||removing.slot.label}?`} onClose={()=>setRemoving(null)} width={460}>
+            <div style={{padding:20}}>
+              <p style={{fontSize:14.5,lineHeight:1.5,marginBottom:14}}>{removing.n} session{removing.n===1?" is":"s are"} in this slot. Without it they would disappear from the timetable, so choose where they go.</p>
+              <Field label="Move them to">
+                <select value={removing.to} onChange={e=>setRemoving(v=>({...v,to:e.target.value}))}>
+                  {form.slots.filter(y=>y.id!==removing.slot.id).map(y=><option key={y.id} value={y.id}>{[y.short,y.label].filter(Boolean).join(", ")||"Unnamed slot"}</option>)}
+                </select>
+              </Field>
+              <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+                <Btn variant="outline" size="md" onClick={()=>setRemoving(null)}>Keep the slot</Btn>
+                <Btn variant="danger" size="md" onClick={()=>{setMoves(m=>({...m,[removing.slot.id]:removing.to}));dropSlot(removing.slot.id);setRemoving(null);}}>Remove and move</Btn>
+              </div>
+            </div>
+          </Modal>
+        )}
       </div>
 
       <div style={{background:"var(--bg2)",border:"1px solid var(--border)",borderRadius:"var(--r2)",padding:16,marginBottom:16}}>
@@ -2196,7 +1874,10 @@ function SettingsTab({state,setState,toast}) {
         {!state.holidays.length&&<div style={{fontSize:12.5,color:"var(--muted2)"}}>No holidays defined</div>}
       </div>
 
-      <Btn variant="primary" onClick={save} style={{marginBottom:20}}>Save Settings</Btn>
+      <div style={{display:"flex",gap:8,alignItems:"center",marginBottom:20,flexWrap:"wrap"}}>
+        <Btn variant="primary" size="md" onClick={save} disabled={!dirty}>Save Settings</Btn>
+        {dirty&&<Btn variant="ghost" size="md" onClick={()=>{setEdits({});setMoves({});}}>Discard changes</Btn>}
+      </div>
 
       <div style={{background:"var(--bg2)",border:"1px solid var(--border)",borderRadius:"var(--r2)",padding:16}}>
         <div style={{fontSize:13.5,fontWeight:600,color:"var(--muted)",
@@ -2204,10 +1885,11 @@ function SettingsTab({state,setState,toast}) {
         <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
           <Btn variant="outline" onClick={()=>downloadTimetableXlsx(state).catch(e=>{console.error(e);toast("Couldn't build the Excel file","error");})}><Icon name="download" size={15}/> Export Excel</Btn>
           <Btn variant="outline" onClick={exportData}><Icon name="download" size={15}/> Export JSON</Btn>
-          <Btn variant="outline" onClick={()=>importRef.current?.click()}>Import JSON</Btn>
+          {isAdmin&&<Btn variant="outline" onClick={()=>importRef.current?.click()}>Import JSON</Btn>}
           <input ref={importRef} type="file" accept=".json,application/json" aria-label="Import JSON file" onChange={importData} style={{display:"none"}}/>
-          <Btn variant="danger" onClick={resetData}>Clear this term</Btn>
+          {isAdmin&&<Btn variant="danger" onClick={resetData}>Clear this term</Btn>}
         </div>
+        {!isAdmin&&<div style={{fontSize:13,color:"var(--muted)",marginTop:10}}>Only an admin can import a file over this term or clear it.</div>}
       </div>
     </div>
   );
@@ -2282,7 +1964,10 @@ function Builder() {
   const versionsRef = useRef({ autoSave() {} });
   const collab = useCollaboration({ getState: () => stateRef.current, applyRemote, toast: toast.push, sanitize: sanitizeState, backup: backupLocalState });
   const { session, canEdit } = collab;
-  const versions = useVersions({ rid: session?.rid || null, who: user?.displayName || userName, canEdit });
+  const isAdmin = !session || session.legacy || session.role === "admin";
+  const versions = useVersions({ rid: session?.rid || null, who: user?.displayName || userName, canEdit, isAdmin });
+  const byRef = useRef(""); // the name that goes into the history
+  byRef.current = session?.userName || user?.displayName || "";
   versionsRef.current = versions;
   const versionsApi = { ...versions, saveNow: name => versions.save(stateRef.current, { name }) };
   async function restoreVersion(v) {
@@ -2309,9 +1994,10 @@ function Builder() {
     let next = typeof updater === "function" ? updater(prev) : updater;
     if (next === prev) return;
     next = numberSessions(next); // new lectures get S-numbers by date
+    const changes = changesBetween(prev, next);
+    if (changes.length) next = withHistory(prev, next, { opType, opDetail, by: byRef.current });
     commit(next);
     collab.pushDiff(prev, next, opType, opDetail);
-    const changes = changesBetween(prev, next);
     if ((changes.length >= 25 || opType === "cleared term") && (Object.keys(prev.appointments || {}).length || (prev.courses || []).length)) versionsRef.current.autoSave(prev, `Before ${opType || "a big change"}`); // a safety copy of what is about to be replaced
     if (changes.length) {
       undoStack.current = [...undoStack.current, { changes, label: opType || "change" }].slice(-MAX_HISTORY);
@@ -2353,8 +2039,9 @@ function Builder() {
     from.current = from.current.slice(0, -1);
     if (res.applied) {
       to.current = [...to.current, { changes: invert(entry.changes), label: entry.label }].slice(-MAX_HISTORY);
-      commit(res.state);
-      collab.pushDiff(prev, res.state, dir, entry.label);
+      const next = withHistory(prev, res.state, { opType: dir === "undo" ? "undid" : "redid", opDetail: entry.label, by: byRef.current });
+      commit(next);
+      collab.pushDiff(prev, next, dir, entry.label);
     }
     setHistoryTick(t => t + 1);
     const verb = dir === "undo" ? "Undid" : "Redid";
@@ -2408,16 +2095,33 @@ function Builder() {
     if (user && session && session.code) saveMyTerm(user.uid, { code: session.code, name: session.roomName || "", role: session.role, archived: !!session.archived, at: Date.now() }).catch(() => {});
   }, [user?.uid, session?.code, session?.roomName, session?.role, session?.archived]);
 
+  // What changed in this term since this browser last had it open. While it is open, changes count as seen.
+  const [news, setNews] = useState(null);
+  useEffect(() => {
+    const rid = session?.rid;
+    if (!rid) { setNews(null); return; }
+    const last = seen.load(rid), list = last ? changesSince(last.items, stateRef.current) : [];
+    setNews(list.length ? { at: last.at, list } : null);
+  }, [session?.rid]);
+  useEffect(() => {
+    const rid = session?.rid;
+    if (!rid) return;
+    const t = setTimeout(() => seen.save(rid, stateRef.current), 1500);
+    return () => clearTimeout(t);
+  }, [session?.rid, state.appointments]);
+
   function handleApptClick(appt) { setModal({ appt }); }
   function handleCellClick(weekNum, dayIdx, timeId) { if (canEdit) setModal({ weekNum, dayIdx, timeId }); }
 
+  // "CS101 Intro, Week 3 Tue Morning", for the history
+  const describe = a => `${[a.courseCode, a.courseName].filter(Boolean).join(" ")}, ${weekShort(a.weekNum)} ${DAYS[a.dayIdx] || ""} ${stateRef.current.slots.find(s => s.id === a.timeId)?.short || ""}`.trim();
   function handleApptSave(appts, isEdit) {
     const opDetail = appts.map(a => `W${a.weekNum} ${DAYS[a.dayIdx]} ${a.timeId}`).join(", ");
     setState(s => {
       const next = { ...s.appointments };
       appts.forEach(a => { next[a.id] = a; });
       return { ...s, appointments: next,
-        changelog: [...s.changelog.slice(-199), { at: Date.now(), action: isEdit ? "Session updated" : "Session scheduled", detail: appts[0]?.courseName }] };
+        changelog: [...s.changelog.slice(-199), { at: Date.now(), action: isEdit ? "Session updated" : "Session scheduled", detail: appts.length ? `${describe(appts[0])}${appts.length > 1 ? ` and ${appts.length - 1} more` : ""}` : "" }] };
     }, isEdit ? "updated session" : "scheduled session", opDetail);
     toast.push(isEdit ? "Session updated" : `${appts.length} session${appts.length !== 1 ? "s" : ""} scheduled`, "ok");
     setModal(null);
@@ -2434,11 +2138,10 @@ function Builder() {
   }
   async function deleteSessions(ids) {
     if (!ids.length) return false;
-    if (!await askConfirm({ title: `Delete ${ids.length} session${ids.length === 1 ? "" : "s"}?`, message: "They will be removed from the timetable, together with their comments.", detail: "You can undo the delete, but comments can't be brought back.", confirmLabel: `Delete ${ids.length}` })) return false;
+    if (!await askConfirm({ title: `Delete ${ids.length} session${ids.length === 1 ? "" : "s"}?`, message: "They will be removed from the timetable.", detail: "You can undo this, and their comments come back too.", confirmLabel: `Delete ${ids.length}` })) return false;
     setState(s => { const a = { ...s.appointments }; ids.forEach(id => delete a[id]);
       return { ...s, appointments: a, changelog: [...s.changelog.slice(-199), { at: Date.now(), action: "Sessions deleted", detail: `${ids.length} sessions` }] };
     }, "deleted sessions", `${ids.length} sessions`);
-    ids.forEach(id => collab.commentApi.removeForAppt(id));
     toast.push(`${ids.length} session${ids.length === 1 ? "" : "s"} deleted`, "warn");
     return true;
   }
@@ -2465,10 +2168,9 @@ function Builder() {
   function handleApptDelete(id) {
     const appt = stateRef.current.appointments[id];
     setState(s => { const a = { ...s.appointments }; delete a[id];
-      return { ...s, appointments: a, changelog: [...s.changelog.slice(-199), { at: Date.now(), action: "Session deleted", detail: appt?.courseName }] };
+      return { ...s, appointments: a, changelog: [...s.changelog.slice(-199), { at: Date.now(), action: "Session deleted", detail: appt ? describe(appt) : "" }] };
     }, "deleted session", appt?.courseName);
-    collab.commentApi.removeForAppt(id);
-    toast.push("Session deleted", "warn");
+    toast.push("Session deleted. You can undo it.", "warn");
   }
 
   async function handleSignIn() {
@@ -2484,16 +2186,16 @@ function Builder() {
     if (collab.session) { try { await ensureAuth(); } catch { /* the access-lost dialog explains it */ } } // new anonymous identity; the effect above rejoins
   }
 
-  async function handleCreateRoom(termName, name, { copyFrom } = {}) {
+  async function handleCreateRoom(termName, name, { copyFrom, classes, week1Start } = {}) {
     const displayName = user?.displayName || name;
     setUserName(displayName); writeName(displayName);
-    let start = emptyState(termName);
+    let start = emptyState(termName, week1Start);
     if (copyFrom) { // reuse the people and places of an earlier term (needs us to be a member of it)
       const found = await access.join(copyFrom);
       const loaded = await loadRoom(found.rid);
       const earlier = loaded?.tree ? treeToState(loaded.tree) : loaded?.legacy;
       if (!earlier) throw new Error("The earlier term has no data to copy");
-      start = termFrom(sanitizeState(earlier), termName);
+      start = termFrom(sanitizeState(earlier), termName, { classes, week1Start });
     }
     commit(start);
     await collab.createRoom(termName, displayName);
@@ -2527,7 +2229,8 @@ function Builder() {
     if (user) removeMyTerm(user.uid, term.code).catch(() => {});
     setTermList(l => l.filter(t => t.code !== term.code));
   }
-  function handleSwitchTerm() {
+  async function handleSwitchTerm() {
+    if (collab.pending && !collab.online && !await askConfirm({ title: "Leave with unsent changes?", message: `You're offline and ${collab.pending} change${collab.pending === 1 ? " hasn't" : "s haven't"} been sent yet.`, detail: "They are kept in this browser and sent the next time you open this term here.", confirmLabel: "Leave the term", danger: false })) return;
     collab.leaveRoom();
     commit(emptyState()); // the term's data stays in the term; nothing is left behind on this screen
     setLocalMode(false); setTab("schedule"); setShowShare(false); setModal(null);
@@ -2587,7 +2290,7 @@ function Builder() {
   );
 
   const conflictCount = openClashSeries;
-  const openComments = Object.values(collab.comments.open || {}).reduce((a, b) => a + b, 0);
+  const openComments = openTotal(collab.comments.open, state.appointments);
   const counts = { conflicts: conflictCount, comments: openComments, plan: planShort };
   const current = VIEWS.find(v => v.id === tab) || VIEWS[0];
   const subtitle = tab === "schedule"
@@ -2624,11 +2327,13 @@ function Builder() {
             </div>
           </header>
           {session && (
-            <RoomBar session={session} presence={collab.presence} syncing={collab.syncing} lastSyncAt={collab.lastSyncAt}
+            <RoomBar session={session} presence={collab.presence} online={collab.online} pending={collab.pending} synced={!!collab.lastSyncAt}
+              onKeepAdmin={session.role === "admin" && !session.legacy && !user && !session.archived ? handleSignIn : null}
               onShare={() => setShowShare(true)} onLeave={handleSwitchTerm} />
           )}
-          {session && session.role === "admin" && !session.legacy && !user && !session.archived && <AdminKeepBanner session={session} onSignIn={handleSignIn} />}
+          {session && tab === "schedule" && <WhatsNew news={news} onDismiss={() => setNews(null)} onOpen={id => { const a = state.appointments[id]; if (a) showInSchedule(a.weekNum, [id]); }} />}
           <main className="view" id="main">
+            <ErrorBoundary small key={tab}>
             {tab === "schedule" && <ScheduleTab state={state} onApptClick={handleApptClick} onCellClick={handleCellClick} conflicts={openConflicts} onMove={moveSessions} onDeleteMany={deleteSessions} focus={scheduleFocus} />}
             {tab === "dashboard" && <DashboardTab state={state} conflicts={openConflicts} />}
             {tab === "cohorts" && <CohortCourses state={state} />}
@@ -2636,12 +2341,15 @@ function Builder() {
             {tab === "plan" && <CoursePlan state={state} setState={setState} canEdit={canEdit} toast={toast.push} onApptClick={handleApptClick} />}
             {tab === "courses" && canEdit && <CoursesTab state={state} setState={setState} toast={toast.push} />}
             {tab === "assets" && canEdit && <AssetsTab state={state} setState={setState} toast={toast.push} />}
-            {tab === "instructor" && <InstructorTab state={state} onApptClick={handleApptClick} />}
+            {(tab === "instructor" || tab === "room") && <WeekView key={tab} by={tab} state={state} renderChip={a => (
+              <ApptChip key={a.id} appt={a} courses={state.courses} instructors={state.instructors} rooms={state.rooms} onClick={handleApptClick} conflicts={openConflicts} />
+            )} />}
             {tab === "conflicts" && <ConflictsTab conflicts={conflicts} state={state} onApptClick={handleApptClick} onFix={canEdit ? handleFix : null} onShow={showInSchedule} onRules={canEdit ? handleRules : null} onOpenPlan={views.some(v => v.id === "plan") ? () => setTab("plan") : null} />}
             {tab === "comments" && session && <CommentsTab state={state} onOpenAppt={ref => { const id = typeof ref === "string" ? ref : ref?.id; const a = (id && state.appointments[id]) || (typeof ref === "object" ? ref : null); if (a) setModal({ appt: a }); else toast.push("That session no longer exists", "warn"); }} />}
-            {tab === "changelog" && canEdit && <ChangelogTab log={state.changelog} versions={versionsApi} canEdit={canEdit} onRestore={restoreVersion} termName={state.settings.semester} />}
-            {tab === "settings" && canEdit && <SettingsTab state={state} setState={setState} toast={toast.push} />}
+            {tab === "changelog" && canEdit && <ChangelogTab log={state.changelog} versions={versionsApi} canEdit={canEdit} isAdmin={isAdmin} onRestore={restoreVersion} termName={state.settings.semester} />}
+            {tab === "settings" && canEdit && <SettingsTab state={state} setState={setState} toast={toast.push} isAdmin={isAdmin} />}
             {tab === "activity" && session && <ActivityFeed roomCode={session.roomCode} presence={collab.presence} selfId={session.userId} />}
+            </ErrorBoundary>
           </main>
         </div>
         <TabBar views={views} view={tab} onView={setTab} counts={counts} onMore={() => setShowMore(true)} />

@@ -8,6 +8,8 @@ import { termWeekCount, teachingWeeks } from "./constants.js";
 
 export const DEFAULT_TARGET = 15;
 export const isExtra = a => a?.kind === "extra";
+/** An exam is one of the course's sessions: it counts towards the target and keeps its S-number. */
+export const isExam = a => a?.kind === "exam";
 export const sessionLabel = a => (a && Number.isFinite(a.num) && a.num > 0 && a.courseId ? (isExtra(a) ? "E" : "S") + a.num : "");
 
 /** Sessions are numbered within one course, one section (or none) and one kind. */

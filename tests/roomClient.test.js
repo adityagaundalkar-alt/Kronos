@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createRoomClient } from "../src/roomClient.js";
+import { createOutbox } from "../src/outbox.js";
 import { stateToFlat, flatToTree, same } from "../src/sync.js";
 
 // ── In-memory stand-in for Firebase RTDB (v2 layout) ─────────────────────────
@@ -69,13 +70,13 @@ const sanitize = s => ({
   settings: s.settings || {},
 });
 
-function makeClient(db, name, initial) {
+function makeClient(db, name, initial, { outbox = null, api = {} } = {}) {
   let state = sanitize(initial);
-  const log = { remoteNotices: 0, errors: [], appliedChanges: 0 };
+  const log = { resent: [], remoteNotices: 0, errors: [], appliedChanges: 0 };
   const client = createRoomClient({
-    api: db.api(), getState: () => state, sanitize, flushMs: 5, quietMs: 0,
+    api: { ...db.api(), ...api }, getState: () => state, sanitize, outbox, flushMs: 5, quietMs: 0,
     applyRemote: fn => { const prev = state, raw = fn(prev); if (raw === prev) return false; state = sanitize(raw); log.appliedChanges++; return true; },
-    callbacks: { onRemoteChange: () => log.remoteNotices++, onError: m => log.errors.push(m) },
+    callbacks: { onRemoteChange: () => log.remoteNotices++, onError: m => log.errors.push(m), onResent: r => log.resent.push(r) },
   });
   return {
     name, client, log,
@@ -306,4 +307,59 @@ describe("read-only members and revoked access", () => {
     await wait();
     expect(lost).toBe(1);
   });
+});
+
+describe("changes made offline", () => {
+  const box = () => { const m = new Map(); return createOutbox({ getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k) }); };
+  const move = (id, dayIdx) => s => ({ ...s, appointments: { ...s.appointments, [id]: { ...s.appointments[id], dayIdx } } });
+  const never = () => new Promise(() => {}); // what Firebase does while there is no connection
+
+  it("are sent when the term is opened again, except where a teammate has changed the same session", async () => {
+    const db = makeFakeDb(), outbox = box();
+    const { A } = await twoClients(db);
+    const lost = makeClient(db, "C", initial(), { outbox, api: { updateRoom: never } });
+    await lost.client.join("ABC12345", { userId: "uc", userName: "C" }, false); await wait();
+    lost.edit(move("a1", 3)); lost.edit(move("a1", 4)); lost.edit(move("a2", 4));
+    lost.edit(s => { const { a2: _x, ...rest } = s.appointments; return { ...s, appointments: rest }; });
+    lost.client.leave(); // the tab is closed
+    A.edit(move("a2", 2)); await wait();
+    expect(A.state.appointments.a1.dayIdx).toBe(0);
+
+    const again = makeClient(db, "C", initial(), { outbox });
+    await again.client.join("ABC12345", { userId: "uc", userName: "C" }, false); await wait();
+    expect(A.state.appointments.a1.dayIdx).toBe(4);
+    expect(A.state.appointments.a2.dayIdx).toBe(2); // the teammate's change stands
+    expect(again.log.resent).toEqual([{ sent: 2, skipped: 2 }]);
+    expect(outbox.list("ABC12345")).toEqual([]);
+  });
+  it("a confirmed change is not kept", async () => {
+    const db = makeFakeDb(), outbox = box();
+    await twoClients(db);
+    const C = makeClient(db, "C", initial(), { outbox });
+    await C.client.join("ABC12345", { userId: "uc", userName: "C" }, false); await wait();
+    C.edit(move("a1", 3)); await wait();
+    expect(outbox.list("ABC12345")).toEqual([]);
+  });
+  it("a view-only member never sends them", async () => {
+    const db = makeFakeDb(), outbox = box();
+    const { A } = await twoClients(db);
+    outbox.add("ABC12345", { id: "1", at: Date.now(), changes: [{ path: "courses/c1", before: A.state.courses[0], after: null }] });
+    const V = makeClient(db, "V", initial(), { outbox });
+    await V.client.join("ABC12345", { userId: "uv", userName: "V" }, false, { readOnly: true }); await wait();
+    expect(A.state.courses).toHaveLength(2);
+    expect(outbox.list("ABC12345")).toHaveLength(1);
+  });
+});
+
+it("an older term's emails are moved to where view-only members can't read them", async () => {
+  const db = makeFakeDb();
+  const { A } = await twoClients(db);
+  const at = db.rooms.ABC12345.flat;
+  at["instructors/i1"] = { ...at["instructors/i1"], email: "chen@uni.example" };
+  const upd = [];
+  const C = makeClient(db, "C", initial(), { api: { updateRoom: async (c, u) => { upd.push(u); } } });
+  await C.client.join("ABC12345", { userId: "uc", userName: "C" }, false); await wait();
+  expect(upd).toEqual([{ "instructors/i1/email": null, "contacts/i1": { email: "chen@uni.example" } }]);
+  expect(C.state.instructors[0].email).toBe("chen@uni.example");
+  expect(A.log.errors).toEqual([]);
 });

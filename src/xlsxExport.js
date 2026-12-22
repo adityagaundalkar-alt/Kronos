@@ -9,7 +9,8 @@
 import { termWeeks, DAYS_FULL } from "./constants.js";
 import { iso, slotDate } from "./dates.js";
 import { startKey, customLabel, apptRange, fromMinutes } from "./timeslots.js";
-import { byTimeline, isExtra } from "./plan.js";
+import { byTimeline, isExtra, isExam } from "./plan.js";
+import { partsOf, isTA, taOf } from "./ta.js";
 import { sectionsOf } from "./sections.js";
 import { groupFamilies, isLanguageSplit } from "./groups.js";
 
@@ -85,14 +86,14 @@ export function sheetNamer(reserved = []) {
 
 /**
  * A session's notes split into parts ("Session 1 · TA: Ann" → ["Session 1", "TA: Ann"]), without a "Session N" that
- * only repeats the session's own number (the cell already shows it). `ta` is the TA named in the notes, if any.
+ * only repeats the session's own number (the cell already shows it). `ta` is the session's TA (its own field, or named in the notes).
  */
 export function splitNotes(a) {
-  const parts = String(a?.notes || "").split(/\s*(?:·|\n|;|\|)\s*/).map(x => x.trim()).filter(Boolean);
+  const parts = partsOf(a?.notes);
   const own = Number(a?.num) > 0 ? Number(a.num) : null;
   const kept = parts.filter(p => { const m = /^(?:session|s)\s*#?\s*(\d+)$/i.exec(p); return !(m && own != null && Number(m[1]) === own); });
-  const taPart = kept.find(p => /^TA\s*:/i.test(p));
-  return { parts: kept, ta: taPart ? taPart.replace(/^TA\s*:\s*/i, "").trim() : "", rest: kept.filter(p => p !== taPart) };
+  const rest = kept.filter(p => !isTA(p)), ta = taOf(a);
+  return { parts: ta ? [...rest, `TA: ${ta}`] : rest, ta, rest };
 }
 
 /** Everything the sheets need, resolved once: names, ordered weeks, rooms, sessions per cell. */
@@ -128,7 +129,7 @@ export function exportModel(state) {
   const groupNames = a => (a.groupIds || []).map(id => groupById.get(id)?.name).filter(Boolean).join(", ");
   const instructorOf = a => instrById.get(a.instructorId)?.name || "";
   const title = a => [a.courseCode, a.courseName].filter(Boolean).join(" ") || "Untitled session";
-  const event = a => (Number(a.num) > 0 && a.courseId ? `${isExtra(a) ? "Extra class" : "Session"} ${a.num}` : "");
+  const event = a => (Number(a.num) > 0 && a.courseId ? `${isExtra(a) ? "Extra class" : "Session"} ${a.num}${isExam(a) ? " (exam)" : ""}` : isExam(a) ? "Exam" : "");
   const timeText = a => { const r = apptRange(a, slots); return r ? `${fromMinutes(r.start)} - ${fromMinutes(r.end)}` : spaced(slots.find(x => x.id === a.timeId)?.label); };
   const cellText = a => [title(a), instructorOf(a), groupNames(a), a.section, customLabel(a), event(a), splitNotes(a).parts.join(" · ")]
     .map(x => String(x || "").trim()).filter(Boolean).join("\n");
@@ -305,7 +306,7 @@ function addInstructorDates(wb, m) {
       sessions.forEach((a, k) => {
         const r = top + 4 + k;
         const label = Number(a.num) > 0 ? (isExtra(a) ? `E${a.num}` : a.num) : "";
-        const remark = [isExtra(a) ? "Extra class" : "", ...splitNotes(a).rest].filter(Boolean).join(" · ");
+        const remark = [isExtra(a) ? "Extra class" : isExam(a) ? "Exam" : "", ...splitNotes(a).rest].filter(Boolean).join(" · ");
         [label, longDateYear(slotDate(m.s.week1Start, a.weekNum, a.dayIdx)), m.timeText(a), m.roomById.get(a.roomId)?.name || "", remark]
           .forEach((v, j) => Object.assign(ws.getCell(r, c0 + j), { value: v, border: box, alignment: { horizontal: j === 0 ? "center" : "left", vertical: "top", wrapText: j === 4 } }));
       });
@@ -317,13 +318,14 @@ function addInstructorDates(wb, m) {
 
 function addChangeTracker(wb, m) {
   const ws = wb.addWorksheet("Change Tracker");
-  [20, 28, 70].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+  [20, 28, 70, 24].forEach((w, i) => (ws.getColumn(i + 1).width = w));
   ws.getCell(1, 1).value = "Changes made to this timetable in Kronos, oldest first.";
-  ["Date", "Change", "Details"].forEach((h, i) => Object.assign(ws.getCell(3, i + 1), { value: h, font: font(11, true), fill: fill(HEAD), border: box }));
+  ["Date", "Change", "Details", "By"].forEach((h, i) => Object.assign(ws.getCell(3, i + 1), { value: h, font: font(11, true), fill: fill(HEAD), border: box }));
   (m.s.changelog || []).filter(Boolean).forEach((e, i) => {
     const r = 4 + i;
     const at = Number(e.at) > 0 ? new Date(e.at) : null;
     Object.assign(ws.getCell(r, 1), { value: at, numFmt: "yyyy-mm-dd hh:mm", border: box });
+    Object.assign(ws.getCell(r, 4), { value: e.by || "", border: box });
     Object.assign(ws.getCell(r, 2), { value: e.action || "", border: box });
     Object.assign(ws.getCell(r, 3), { value: e.detail || "", border: box, alignment: { wrapText: true } });
   });

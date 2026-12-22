@@ -28,6 +28,9 @@ export function mondayOf(d = new Date()) {
   return r;
 }
 
+/** Is this "YYYY-MM-DD" a Monday? Terms have to start on one, because the timetable's first column is Monday. */
+export const isMonday = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || "")) && parseISO(s).getDay() === 1;
+
 export const fmt = d =>
   d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
 export const fmtLong = d =>

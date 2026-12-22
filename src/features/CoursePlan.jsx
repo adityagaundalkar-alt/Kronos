@@ -1,7 +1,7 @@
 // Course plan: the courses running this term, whether each (or each section) has all its lectures, where the missing
 // ones could go, and whether the pace through the term is even.
 import { useMemo, useState } from "react";
-import { buildPlan, suggestPlacements, planStarted, sessionLabel, outOfOrder, renumber, numberKey, sessionAt, unitDefaults, DEFAULT_TARGET } from "../plan.js";
+import { buildPlan, suggestPlacements, planStarted, sessionLabel, isExam, outOfOrder, renumber, numberKey, sessionAt, unitDefaults, DEFAULT_TARGET } from "../plan.js";
 import { DAYS, WEEKS, getPalette, uid, termWeekCount } from "../constants.js";
 import { Btn, Segmented, EmptyState } from "../ui/kit.jsx";
 import Icon from "../ui/Icon.jsx";
@@ -186,7 +186,7 @@ function RowDetails({ row, state, canEdit, stale, onRenumber, onTarget, onAdd, o
   const roomList = o => (o.rooms.length ? o.rooms.slice(0, 2).join(", ") + (o.rooms.length > 2 ? ` +${o.rooms.length - 2}` : "") : "no room");
   const chip = a => (
     <button key={a.id} type="button" onClick={() => onApptClick?.(a)} className="pill" title="Open session" style={{ cursor: "pointer" }}>
-      <b style={{ fontFamily: "var(--mono)" }}>{sessionLabel(a) || "–"}</b> {weekShort(a.weekNum)} {DAYS[a.dayIdx]} {slotShort(a.timeId)}
+      <b style={{ fontFamily: "var(--mono)" }}>{sessionLabel(a) || "–"}</b> {weekShort(a.weekNum)} {DAYS[a.dayIdx]} {slotShort(a.timeId)}{isExam(a) ? " · exam" : ""}
     </button>
   );
   const sub = { fontWeight: 700, fontSize: 14, margin: "14px 0 6px" };
