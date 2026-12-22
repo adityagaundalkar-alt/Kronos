@@ -382,6 +382,8 @@ function ApptChip({appt,courses,instructors,rooms,onClick,conflicts=[],selectabl
   const hasConflict=(conflicts||[]).some(c=>c&&c.a&&c.b&&(c.a.id===appt.id||c.b.id===appt.id));
   const instr=instructors.find(x=>x.id===appt.instructorId);
   const room=rooms.find(x=>x.id===appt.roomId);
+  const shortSection=!!appt.section&&appt.section.length<=3; // "§A" fits beside the code; "Section 1" goes on the details line
+  const meta=[!shortSection&&appt.section,instr?.name.split(" ").slice(-1)[0],room?.name].filter(Boolean).join(" · ");
   const editors=useContext(PresenceCtx).editing[appt.id]||[];
   const openComments=useContext(CollabCtx).comments.open[appt.id]||0;
   const label=`${appt.courseCode} ${appt.courseName}${instr?`, ${instr.name}`:""}${room?`, ${room.name}`:""}${hasConflict?", has a clash":""}${appt.locked?", pinned":""}${openComments?`, ${openComments} open comment${openComments>1?"s":""}`:""}`;
@@ -390,11 +392,11 @@ function ApptChip({appt,courses,instructors,rooms,onClick,conflicts=[],selectabl
       aria-label={label} aria-pressed={selectable?selected:undefined}
       draggable={draggable||undefined} onDragStart={draggable?e=>onDragStart?.(e,appt):undefined} onDragEnd={draggable?onDragEnd:undefined}
       title={editors.length?`Being edited by ${editors.map(e=>e.name).join(", ")}`:undefined}
-      style={{background:pal.bg,borderColor:editors.length?editors[0].color:pal.border,borderLeftColor:pal.accent,color:pal.accent,
-        boxShadow:selected?"0 0 0 3px var(--signal)":editors.length?`0 0 0 1px ${editors[0].color}`:undefined,cursor:draggable?"grab":undefined,outline:selected?"1px solid var(--on-signal, #2e2100)":undefined,outlineOffset:selected?0:undefined}}>
-      {selectable&&<span aria-hidden="true" style={{position:"absolute",top:3,right:4,width:16,height:16,borderRadius:4,border:"1.5px solid "+(selected?"var(--accent)":"var(--border2)"),background:selected?"var(--accent)":"var(--bg2)",color:"var(--on-accent)",display:"grid",placeItems:"center"}}>{selected&&<Icon name="check" size={11} style={{strokeWidth:3}}/>}</span>}
+      style={{background:pal.bg,borderColor:editors.length?editors[0].color:pal.border,color:pal.accent,
+        boxShadow:selected?"0 0 0 3px var(--signal)":editors.length?`0 0 0 1px ${editors[0].color}`:undefined,cursor:draggable?"grab":undefined}}>
+      {selectable&&<span aria-hidden="true" style={{position:"absolute",top:3,right:4,width:16,height:16,borderRadius:4,border:"1.5px solid "+(selected?"var(--accent)":"var(--muted2)"),background:selected?"var(--accent)":"var(--bg2)",color:"var(--on-accent)",display:"grid",placeItems:"center"}}>{selected&&<Icon name="check" size={11} style={{strokeWidth:3}}/>}</span>}
       <div style={{display:"flex",alignItems:"center",gap:5,marginBottom:1}}>
-        <span className="code">{appt.courseCode}{appt.section?` §${appt.section}`:""}</span>
+        <span className="code">{appt.courseCode}{shortSection?` §${appt.section}`:""}</span>
         {sessionLabel(appt)&&<span title={isExtra(appt)?`Extra class ${appt.num}`:`Session ${appt.num}`} style={{fontSize:11,fontWeight:700,fontFamily:"var(--mono)",padding:"0 4px",borderRadius:4,border:"1px solid currentColor",opacity:.85}}>{sessionLabel(appt)}</span>}
         {customLabel(appt)&&<span title="Custom time" style={{fontSize:11.5,fontFamily:"var(--mono)",color:"var(--muted)"}}>{customLabel(appt)}</span>}
         <span style={{flex:1}}/>
@@ -402,7 +404,7 @@ function ApptChip({appt,courses,instructors,rooms,onClick,conflicts=[],selectabl
         {openComments>0&&<span title={`${openComments} open comment${openComments>1?"s":""}`} style={{display:"inline-flex",alignItems:"center",gap:2,fontSize:11.5,fontWeight:700}}><Icon name="chat" size={13}/>{openComments}</span>}
       </div>
       <div className="sname">{appt.courseName}</div>
-      {(instr||room)&&<div className="smeta">{instr?instr.name.split(" ").slice(-1)[0]:""}{instr&&room?" · ":""}{room?room.name:""}</div>}
+      {meta&&<div className="smeta" title={meta}>{meta}</div>}
       {editors.length>0&&(
         <div style={{position:"absolute",bottom:3,right:4,display:"flex",gap:2}}>
           {editors.slice(0,3).map((e,k)=>(
@@ -972,7 +974,7 @@ function DashboardTab({state,conflicts}) {
       padding:"14px 16px",flex:1,minWidth:120}}>
       <div style={{fontSize:13,color:"var(--muted)",
   fontWeight:600,marginBottom:6}}>{label}</div>
-      <div style={{fontSize:24,fontWeight:700,color,fontFamily:"var(--mono)",letterSpacing:"-0.02em"}}>
+      <div style={{fontSize:30,lineHeight:1.1,color,fontFamily:"var(--serif)"}}>
         {value}
       </div>
       {sub&&<div style={{fontSize:11.5,color:"var(--muted)",marginTop:4}}>{sub}</div>}
@@ -1017,6 +1019,7 @@ function DashboardTab({state,conflicts}) {
           <div style={{fontSize:14,fontWeight:600,marginBottom:12,color:"var(--text)"}}>
             Instructor load
           </div>
+          {!byInstructor.length&&<div style={{fontSize:14,color:"var(--muted)"}}>No instructors in this term yet.</div>}
           {byInstructor.map(i=>{
             const pct=i.maxLoad?Math.min((i.count/i.maxLoad)*100,100):0;
             return (
@@ -1430,14 +1433,14 @@ function CoursesTab({state,setState,toast}) {
   );
 
   return (
-    <div style={{display:"flex",height:"100%"}}>
+    <div className="split" data-open={!!editing} style={{display:"flex",height:"100%"}}>
       {/* List */}
-      <div style={{width:340,borderRight:"1px solid var(--border)",display:"flex",flexDirection:"column"}}>
+      <div className="split-list" style={{width:340,borderRight:"1px solid var(--border)",display:"flex",flexDirection:"column"}}>
         <div style={{padding:12,borderBottom:"1px solid var(--border)",display:"flex",gap:8}}>
           <input value={search} onChange={e=>setSearch(e.target.value)}
             placeholder="Search courses..." style={{flex:1}}/>
           <Btn variant="outline" onClick={()=>setShowImport(true)}>Import CSV</Btn>
-          <Btn variant="accent" onClick={()=>setEditing({...blank})}>+ Add</Btn>
+          <Btn variant="outline" onClick={()=>setEditing({...blank})}>+ Add</Btn>
         </div>
         <div style={{flex:1,overflowY:"auto",minHeight:0,WebkitOverflowScrolling:"touch"}}>
           {filtered.map(c=>{
@@ -1473,7 +1476,7 @@ function CoursesTab({state,setState,toast}) {
         </div>
       )}
       {!editing&&(
-        <div style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",
+        <div className="split-empty" style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",
           color:"var(--muted2)",fontSize:13}}>
           Select a course to edit or click + Add
         </div>
@@ -1613,11 +1616,7 @@ function AssetsTab({state,setState,toast}) {
   return (
     <div style={{display:"flex",flexDirection:"column",height:"100%"}}>
       <div style={{display:"flex",gap:2,padding:"10px 12px",borderBottom:"1px solid var(--border)",flexShrink:0}}>
-        {tabs.map(t=>(
-          <Btn key={t.id} variant={sub===t.id?"accent":"ghost"} onClick={()=>setSub(t.id)}>
-            {t.label}
-          </Btn>
-        ))}
+        <Segmented label="Section" value={sub} onChange={setSub} options={tabs.map(t=>({value:t.id,label:t.label}))}/>
       </div>
       <div style={{flex:1,overflow:"hidden"}}>
         {sub==="instructors"&&<InstructorsPanel state={state} setState={setState} toast={toast}/>}
@@ -1652,10 +1651,10 @@ function InstructorsPanel({state,setState,toast}) {
   }
 
   return (
-    <div style={{display:"flex",height:"100%"}}>
-      <div style={{width:300,borderRight:"1px solid var(--border)",display:"flex",flexDirection:"column"}}>
+    <div className="split" data-open={!!editing} style={{display:"flex",height:"100%"}}>
+      <div className="split-list" style={{width:300,borderRight:"1px solid var(--border)",display:"flex",flexDirection:"column"}}>
         <div style={{padding:10,borderBottom:"1px solid var(--border)"}}>
-          <Btn variant="accent" style={{width:"100%",justifyContent:"center"}}
+          <Btn variant="outline" style={{width:"100%",justifyContent:"center"}}
             onClick={()=>setEditing({...blank})}>+ Add Instructor</Btn>
         </div>
         <div style={{flex:1,overflowY:"auto",minHeight:0,WebkitOverflowScrolling:"touch"}}>
@@ -1741,7 +1740,7 @@ function InstructorsPanel({state,setState,toast}) {
           </Field>
         </div>
       )}
-      {!editing&&<div style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",color:"var(--muted2)",fontSize:13}}>Select an instructor to edit</div>}
+      {!editing&&<div className="split-empty" style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",color:"var(--muted2)",fontSize:13}}>Select an instructor to edit</div>}
     </div>
   );
 }
@@ -1773,10 +1772,10 @@ function RoomsPanel({state,setState,toast}) {
   const typeColors={lecture:"violet",seminar:"sky",lab:"emerald",studio:"amber",online:"rose"};
 
   return (
-    <div style={{display:"flex",height:"100%"}}>
-      <div style={{width:280,borderRight:"1px solid var(--border)",display:"flex",flexDirection:"column"}}>
+    <div className="split" data-open={!!editing} style={{display:"flex",height:"100%"}}>
+      <div className="split-list" style={{width:280,borderRight:"1px solid var(--border)",display:"flex",flexDirection:"column"}}>
         <div style={{padding:10,borderBottom:"1px solid var(--border)"}}>
-          <Btn variant="accent" style={{width:"100%",justifyContent:"center"}} onClick={()=>setEditing({...blank})}>+ Add Room</Btn>
+          <Btn variant="outline" style={{width:"100%",justifyContent:"center"}} onClick={()=>setEditing({...blank})}>+ Add Room</Btn>
         </div>
         <div style={{flex:1,overflowY:"auto",minHeight:0,WebkitOverflowScrolling:"touch"}}>
           {rooms.map(r=>{
@@ -1826,7 +1825,7 @@ function RoomsPanel({state,setState,toast}) {
           </div>
         </div>
       )}
-      {!editing&&<div style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",color:"var(--muted2)",fontSize:13}}>Select a room to edit</div>}
+      {!editing&&<div className="split-empty" style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",color:"var(--muted2)",fontSize:13}}>Select a room to edit</div>}
     </div>
   );
 }
@@ -1877,10 +1876,10 @@ function GroupsPanel({state,setState,toast}) {
   const tree=useMemo(()=>buildGroupTree(groups),[groups]);
 
   return (
-    <div style={{display:"flex",height:"100%"}}>
-      <div style={{width:260,borderRight:"1px solid var(--border)",display:"flex",flexDirection:"column"}}>
+    <div className="split" data-open={!!editing} style={{display:"flex",height:"100%"}}>
+      <div className="split-list" style={{width:260,borderRight:"1px solid var(--border)",display:"flex",flexDirection:"column"}}>
         <div style={{padding:10,borderBottom:"1px solid var(--border)"}}>
-          <Btn variant="accent" style={{width:"100%",justifyContent:"center"}} onClick={()=>setEditing({...blank})}>+ Add Group</Btn>
+          <Btn variant="outline" style={{width:"100%",justifyContent:"center"}} onClick={()=>setEditing({...blank})}>+ Add Group</Btn>
         </div>
         <div style={{flex:1,overflowY:"auto",minHeight:0,WebkitOverflowScrolling:"touch"}}>
           {groups.length>8&&(
@@ -1933,7 +1932,7 @@ function GroupsPanel({state,setState,toast}) {
           </div>
         </div>
       )}
-      {!editing&&<div style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",color:"var(--muted2)",fontSize:13}}>Select a group to edit</div>}
+      {!editing&&<div className="split-empty" style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",color:"var(--muted2)",fontSize:13}}>Select a group to edit</div>}
     </div>
   );
 }
@@ -1944,10 +1943,7 @@ function GroupsPanel({state,setState,toast}) {
 function InstructorTab({state,onApptClick}) {
   const {instructors,appointments,courses,rooms,groups,week1Start,slots}=state;
   const [selInstructor,setSelInstructor]=useState(instructors[0]?.id||"");
-  const [selWeek,setSelWeek]=useState(focus?.weekNum??1);
-  // "Show in Schedule" from the Conflicts tab: open that week, clear the group filter, and highlight the sessions for a moment.
-  const [flash,setFlash]=useState([]);
-  useEffect(()=>{ if(!focus) return; setSelWeek(focus.weekNum); setFilterGroups([]); setFlash(focus.ids||[]); const t=setTimeout(()=>setFlash([]),4000); return ()=>clearTimeout(t); },[focus]);
+  const [selWeek,setSelWeek]=useState(1);
   const instr=instructors.find(x=>x.id===selInstructor);
   const days=DAYS.slice(0,Object.values(appointments).some(x=>x.dayIdx>=5)?DAYS.length:5);
 
@@ -1973,7 +1969,7 @@ function InstructorTab({state,onApptClick}) {
 
   if(!instructors.length) return (
     <div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100%",color:"var(--muted)"}}>
-      No instructors found. Add some in Assets.
+      No instructors yet. Add them in Instructors & rooms.
     </div>
   );
 
@@ -2010,18 +2006,15 @@ function InstructorTab({state,onApptClick}) {
           </div>
         </div>
       )}
-      <div style={{flex:1,overflowY:"auto",overflowX:"auto",padding:12,minHeight:0,WebkitOverflowScrolling:"touch"}}>
-        <table style={{width:"100%",borderCollapse:"separate",borderSpacing:3}}>
+      <div style={{flex:1,overflowY:"auto",overflowX:"auto",padding:16,minHeight:0,WebkitOverflowScrolling:"touch"}}>
+        <table className="sheet" style={{minWidth:900}}>
           <thead>
             <tr>
-              <th style={{width:80,textAlign:"left",padding:"6px 8px",fontSize:11.5,color:"var(--muted)",
-                fontWeight:600}}>Slot</th>
+              <th className="period"><span className="sr-only">Period</span></th>
               {days.map((d,di)=>(
-                <th key={di} style={{textAlign:"left",padding:"6px 8px",fontSize:12.5,fontWeight:500}}>
+                <th key={di} className={iso(slotDate(week1Start,selWeek,di))===iso(new Date())?"today":undefined}>
                   <div>{d}</div>
-                  <div style={{fontSize:11,color:"var(--muted)",fontFamily:"var(--mono)",fontWeight:400}}>
-                    {fmt(slotDate(week1Start,selWeek,di))}
-                  </div>
+                  <div style={{fontFamily:"var(--mono)",fontSize:13,fontWeight:500,color:"var(--muted)"}}>{fmt(slotDate(week1Start,selWeek,di))}</div>
                 </th>
               ))}
             </tr>
@@ -2029,26 +2022,18 @@ function InstructorTab({state,onApptClick}) {
           <tbody>
             {slots.map(slot=>(
               <tr key={slot.id}>
-                <td style={{verticalAlign:"top",padding:"6px 8px"}}>
-                  <div style={{fontSize:11.5,fontWeight:600,color:"var(--accent)",fontFamily:"var(--mono)"}}>{slot.short}</div>
-                  <div style={{fontSize:11,color:"var(--muted2)"}}>{slot.label}</div>
-                </td>
-                {days.map((_,di)=>{
-                  const cells=(apptMap[`${di}_${slot.id}`])||[];
-                  return (
-                    <td key={di} style={{verticalAlign:"top",background:"var(--bg2)",
-                      border:"1px solid var(--border)",borderRadius:"var(--r)",padding:4,minHeight:70}}>
-                      {cells.map(a=>(
-                        <ApptChip key={a.id} appt={a} courses={courses}
-                          instructors={instructors} rooms={rooms} onClick={onApptClick} conflicts={[]}/>
-                      ))}
-                      {cells.length===0&&(
-                        <div style={{height:50,display:"flex",alignItems:"center",
-                          justifyContent:"center",color:"var(--muted2)",fontSize:11.5,opacity:0.3}}>—</div>
-                      )}
-                    </td>
-                  );
-                })}
+                <th scope="row" className="period" style={{textAlign:"left"}}>
+                  <div className="period-name">{slot.short}</div>
+                  <div className="period-time">{slot.label}</div>
+                </th>
+                {days.map((_,di)=>(
+                  <td key={di} className="cell readonly">
+                    {(apptMap[`${di}_${slot.id}`]||[]).map(a=>(
+                      <ApptChip key={a.id} appt={a} courses={courses}
+                        instructors={instructors} rooms={rooms} onClick={onApptClick} conflicts={[]}/>
+                    ))}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
@@ -2156,7 +2141,6 @@ function SettingsTab({state,setState,toast}) {
 
   return (
     <div style={{padding:20,overflowY:"auto",minHeight:0,WebkitOverflowScrolling:"touch",overscrollBehavior:"contain",height:"100%",maxWidth:640}}>
-      <div style={{fontSize:14,fontWeight:700,marginBottom:20}}>Settings</div>
 
       <div style={{background:"var(--bg2)",border:"1px solid var(--border)",borderRadius:"var(--r2)",padding:16,marginBottom:16}}>
         <div style={{fontSize:13.5,fontWeight:600,color:"var(--muted)",
@@ -2624,7 +2608,7 @@ function Builder() {
             </div>
             <div className="top-actions">
               {conflictCount > 0 && (
-                <button type="button" className="pill bad" onClick={() => setTab("conflicts")}>
+                <button type="button" className="pill bad hide-sm" onClick={() => setTab("conflicts")}>
                   <span className="dot pulse" />{conflictCount} conflict{conflictCount !== 1 ? "s" : ""}
                 </button>
               )}
@@ -2636,7 +2620,7 @@ function Builder() {
               )}
               {isSuper && <Btn variant="outline" size="md" onClick={() => setShowSuper(true)} title="Every term and everyone who uses Kronos"><Icon name="lock" size={16} /> <span className="hide-sm">Super admin</span></Btn>}
               {!session && <Btn variant="outline" size="md" onClick={() => setLocalMode(false)}><Icon name="people" size={16} /> <span className="hide-sm">Open a term</span></Btn>}
-              {canEdit && <Btn variant="primary" size="md" onClick={() => setModal({ weekNum: 1, dayIdx: 0, timeId: state.slots[0]?.id })}><Icon name="plus" size={16} /> Schedule</Btn>}
+              {canEdit && <Btn variant="primary" size="md" onClick={() => setModal({ weekNum: 1, dayIdx: 0, timeId: state.slots[0]?.id })} label="New session"><Icon name="plus" size={16} /> <span className="hide-sm">New session</span></Btn>}
             </div>
           </header>
           {session && (
