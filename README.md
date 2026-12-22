@@ -58,10 +58,12 @@ Everyone works inside a **term**. The first screen lists the terms you belong to
 | Role | Can do | Gets it by |
 |------|--------|-----------|
 | Admin | everything, plus share links and changing codes | the code shown once to the term's creator |
-| Editor | edit the timetable and comment | the editor code or link |
+| Editor | edit the timetable and comment | the editor code or link, and signing in with Google |
 | View only | read the timetable and comment | the read-only code or link |
 
-Anyone joins with just a code (or a `?join=CODE` link). No account is needed. The database
+Anyone joins with just a code (or a `?join=CODE` link). Viewing and commenting need no account;
+editors also sign in with Google, and until they do the editor code only lets them view and
+comment. The database
 rules enforce the roles, so a viewer can't edit even by tampering with the app, and viewers
 never see the editor or admin codes. An admin can change a code (everyone holding the old
 one is locked out), turn the read-only link off and on, or **archive** the term: it becomes read-only for everybody (no edits, no new comments) until an admin reopens it.

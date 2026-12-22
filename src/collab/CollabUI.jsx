@@ -307,7 +307,7 @@ export function ShareModal({ session, onClose, toast, onUpgrade, onAdminCodeChan
 }
 
 // ═══════════════════════════ Room bar ═══════════════════════════
-export function RoomBar({ session, presence, online, pending, synced, onKeepAdmin, onShare, onLeave }) {
+export function RoomBar({ session, presence, online, pending, synced, onKeepAdmin, onSignInToEdit, onShare, onLeave }) {
   const others = Object.entries(presence).filter(([id]) => id !== session.userId);
   const unsent = `${pending} change${pending === 1 ? "" : "s"} not saved`;
   const [tone, text, title] = !online ? ["bad", pending ? `Offline, ${unsent}` : "Offline", "Keep this tab open. Your changes are sent when the connection is back. If you close it, they are sent the next time you open this term in this browser."]
@@ -327,6 +327,7 @@ export function RoomBar({ session, presence, online, pending, synced, onKeepAdmi
         <span className="status hide-sm">{others.length === 0 ? "Just you" : `${others.length + 1} online`}</span>
         <span className={`status${online ? "" : " offline"}`} role="status" title={title}><span className={`dot ${tone}`} /><span className={online ? "hide-sm" : ""}>{text}</span></span>
       </div>
+      {onSignInToEdit && <Btn variant="primary" onClick={onSignInToEdit} title="Editors sign in, so changes carry a real name. Until then you can view and comment."><span>Sign in<span className="hide-sm"> with Google</span> to edit</span></Btn>}
       {onKeepAdmin && <KeepAdmin session={session} onSignIn={onKeepAdmin} />}
       <Btn variant="outline" onClick={onShare} label="Share"><Icon name="share" size={15} /> <span className="hide-sm">{session.role === "viewer" ? "Share link" : "Share"}</span></Btn>
       <Btn variant="ghost" onClick={onLeave} label="Switch term"><Icon name="logout" size={15} /> <span className="hide-sm">Switch term</span></Btn>

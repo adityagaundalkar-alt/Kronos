@@ -2076,6 +2076,9 @@ function Builder() {
     lastUid.current = authUid;
     if (prev && authUid && prev !== authUid && collab.session) collab.rejoin();
   }, [authUid]);
+  useEffect(() => { // an editor who has just signed in with Google can edit now
+    if (user && session?.needsGoogle) collab.rejoin();
+  }, [user?.uid, session?.needsGoogle]);
 
   // The list of terms: this browser's recent ones, plus (when signed in) the ones saved to the account.
   const refreshTerms = useCallback(async () => {
@@ -2092,8 +2095,8 @@ function Builder() {
     loadRecentRooms().forEach(t => { if (t.code) saveMyTerm(user.uid, { code: t.code, name: t.name || "", role: t.role || "", archived: !!t.archived, at: t.at || Date.now() }).catch(() => {}); });
   }, [user?.uid]);
   useEffect(() => { // remember the open term in the account so any device can list it
-    if (user && session && session.code) saveMyTerm(user.uid, { code: session.code, name: session.roomName || "", role: session.role, archived: !!session.archived, at: Date.now() }).catch(() => {});
-  }, [user?.uid, session?.code, session?.roomName, session?.role, session?.archived]);
+    if (user && session && session.code) saveMyTerm(user.uid, { code: session.code, name: session.roomName || "", role: session.granted, archived: !!session.archived, at: Date.now() }).catch(() => {});
+  }, [user?.uid, session?.code, session?.roomName, session?.granted, session?.archived]);
 
   // What changed in this term since this browser last had it open. While it is open, changes count as seen.
   const [news, setNews] = useState(null);
@@ -2174,10 +2177,14 @@ function Builder() {
   }
 
   async function handleSignIn() {
+    const toEdit = !!session?.needsGoogle;
     try {
       const res = await linkWithGoogle();
       refreshUser(); // linking keeps the same identity, so the sign-in listener doesn't fire
-      if (res.linked) toast.push("Signed in. Your admin access and terms now follow your Google account, on any device.", "ok", 7000);
+      const u = currentUser(), name = u?.displayName || u?.providerData?.[0]?.displayName;
+      if (name) { setUserName(name); writeName(name); }
+      if (toEdit) toast.push("Signed in. You can edit this term now.", "ok", 7000);
+      else if (res.linked) toast.push("Signed in. Your access and terms now follow your Google account, on any device.", "ok", 7000);
     }
     catch (e) { const x = explainAuthError(e); if (!x.silent) toast.push(x.message, "warn", 10000); }
   }
@@ -2209,7 +2216,8 @@ function Builder() {
     const sess = await collab.joinRoom(code, displayName);
     setShowCollab(null); setPendingCode("");
     setTab("schedule");
-    toast.push(`Opened ${sess.roomName || "the term"} as ${ROLE_LABEL[sess.role].toLowerCase()}`, "ok");
+    if (sess.needsGoogle) toast.push("You have the editor code. Sign in with Google to edit. Until then you can view and comment.", "info", 9000);
+    else toast.push(`Opened ${sess.roomName || "the term"} as ${ROLE_LABEL[sess.role].toLowerCase()}`, "ok");
   }
   async function handleOpenTerm(term) {
     const displayName = user?.displayName || userName;
@@ -2329,6 +2337,7 @@ function Builder() {
           {session && (
             <RoomBar session={session} presence={collab.presence} online={collab.online} pending={collab.pending} synced={!!collab.lastSyncAt}
               onKeepAdmin={session.role === "admin" && !session.legacy && !user && !session.archived ? handleSignIn : null}
+              onSignInToEdit={session.needsGoogle && !user && !session.archived ? handleSignIn : null}
               onShare={() => setShowShare(true)} onLeave={handleSwitchTerm} />
           )}
           {session && tab === "schedule" && <WhatsNew news={news} onDismiss={() => setNews(null)} onOpen={id => { const a = state.appointments[id]; if (a) showInSchedule(a.weekNum, [id]); }} />}
