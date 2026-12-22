@@ -27,3 +27,18 @@ describe("group tree", () => {
     expect(toggleMany(["a", "b", "z"], ["a", "b"])).toEqual(["z"]);
   });
 });
+
+import { familyIds } from "../src/groups.js";
+describe("familyIds (Schedule filter and exports)", () => {
+  const G = [{ id: "cs", name: "Cohort 9 CS" }, { id: "biz", name: "Cohort 9 Biz" }, { id: "fe", name: "Cohort 9 FE" }, { id: "th", name: "Cohort 9 TH" },
+    { id: "c5", name: "Cohort 5 CS" }, { id: "c5fe", name: "Cohort 5 FE" }, { id: "u1", name: "Cohort 1" }, { id: "u1cs", name: "Cohort 1 CS" }];
+  it("adds the cohort's English/Thai splits to a programme group", () => {
+    expect([...familyIds(G, ["cs"])].sort()).toEqual(["cs", "fe", "th"]);
+    expect([...familyIds(G, ["c5"])].sort()).toEqual(["c5", "c5fe"]);
+  });
+  it("adds sub-groups to an umbrella group and the umbrella to its sub-groups", () => {
+    expect([...familyIds(G, ["u1"])].sort()).toEqual(["u1", "u1cs"]);
+    expect([...familyIds(G, ["u1cs"])].sort()).toEqual(["u1", "u1cs"]);
+  });
+  it("keeps unknown ids", () => expect([...familyIds(G, ["zz"])]).toEqual(["zz"]));
+});

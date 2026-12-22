@@ -17,7 +17,7 @@ import { planRepeat } from "./repeat.js";
 import ConflictsTab from "./features/Conflicts.jsx";
 import { groupClashes } from "./conflictReport.js";
 import { askConfirm, ConfirmProvider } from "./ui/Confirm.jsx";
-import { buildGroupTree } from "./groups.js";
+import { buildGroupTree, familyIds } from "./groups.js";
 import { sectionsOf, blankSection, sectionId } from "./sections.js";
 import { numberSessions, newlyOutOfOrder, renumber, sessionLabel, runningCourses, isExtra, buildPlan } from "./plan.js";
 import CoursePlan from "./features/CoursePlan.jsx";
@@ -425,7 +425,8 @@ function cohortSelection(state, groupIds) {
   const names = groups.map(g => g.name);
   const label = names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
   const base = (names.length <= 2 ? names.join("+") : `${names.length}-groups`).replace(/\s+/g, "-");
-  const appts = Object.values(state.appointments).filter(a => (a.groupIds || []).some(g => ids.includes(g)));
+  const reach = familyIds(state.groups, ids); // sub-groups, umbrella groups and English/Thai splits too, as in the Excel export
+  const appts = Object.values(state.appointments).filter(a => (a.groupIds || []).some(g => reach.has(String(g))));
   return { groups, label, base, appts };
 }
 
@@ -770,16 +771,18 @@ function ScheduleTab({state,onApptClick,onCellClick,conflicts,onMove,onDeleteMan
     return holidays.find(h=>h.date===d)||null;
   };
 
+  // The groups' classes as the Excel export shows them: their sub-groups, umbrella groups and English/Thai splits too.
+  const reach=useMemo(()=>familyIds(state.groups,filterGroups),[state.groups,filterGroups]);
   const apptMap=useMemo(()=>{
     const m={};
     Object.values(appointments).forEach(a=>{
       if(a.weekNum!==selWeek) return;
-      if(filterGroups.length&&!(a.groupIds||[]).some(g=>filterGroups.includes(g))) return;
+      if(filterGroups.length&&!(a.groupIds||[]).some(g=>reach.has(String(g)))) return;
       (m[`${a.dayIdx}_${a.timeId}`]||=[]).push(a);
     });
     Object.values(m).forEach(list=>list.sort((x,y)=>startKey(x,slots)-startKey(y,slots)));
     return m;
-  },[appointments,selWeek,filterGroups,slots]);
+  },[appointments,selWeek,reach,slots]);
 
   const toggleSel=id=>{setSelWhat("");setSel(l=>l.includes(id)?l.filter(x=>x!==id):[...l,id]);};
   // "Select a course": every course (and each of its sections) that has sessions, with how many.
