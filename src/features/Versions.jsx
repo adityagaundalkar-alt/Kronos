@@ -6,7 +6,7 @@ import { askConfirm } from "../ui/Confirm.jsx";
 const when = at => new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 /** Saved versions: save the timetable as it is now, or put an earlier one back. */
-export default function VersionsPanel({ versions, canEdit, onRestore, defaultName = "" }) {
+export default function VersionsPanel({ versions, canEdit, canDelete = canEdit, onRestore, defaultName = "" }) {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
@@ -34,7 +34,7 @@ export default function VersionsPanel({ versions, canEdit, onRestore, defaultNam
         <Btn variant="ghost" size="xs" onClick={versions.refresh} disabled={loading} label="Refresh versions"><Icon name="refresh" size={14} /></Btn>
       </div>
       <p style={{ fontSize: 13.5, color: "var(--muted)", marginBottom: 10, maxWidth: 560 }}>
-        Save the timetable before a big change and put it back later. Kronos also saves one for you before an import, a clear, or any change that touches many sessions. It keeps the latest {20}.
+        Save the timetable before a big change and put it back later. Kronos also saves one for you before an import, a clear, or any change that touches many sessions. It keeps the latest {20}, and only an admin can delete one.
       </p>
       {canEdit && (
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12, maxWidth: 560 }}>
@@ -54,7 +54,7 @@ export default function VersionsPanel({ versions, canEdit, onRestore, defaultNam
             </div>
             {canEdit && <>
               <Btn variant="outline" size="xs" onClick={() => restore(v)} disabled={!!busy}>{busy === v.id ? "Restoring…" : "Restore"}</Btn>
-              <Btn variant="ghost" size="xs" onClick={() => del(v)} disabled={!!busy} label={`Delete ${v.name}`}><Icon name="trash" size={14} /></Btn>
+              {canDelete && <Btn variant="ghost" size="xs" onClick={() => del(v)} disabled={!!busy} label={`Delete ${v.name}`}><Icon name="trash" size={14} /></Btn>}
             </>}
           </li>
         ))}

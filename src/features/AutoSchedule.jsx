@@ -203,7 +203,8 @@ function JobCard({ job, ji, state, onUpdate, onRemove, onToggle, onInstructorAva
               </Field>
             )}
             <Field label="Instructor">
-              <SearchSelect value={job.instructorId || ""} onChange={v => onUpdate({ instructorId: v })} noneLabel="None" options={instructors.map(i => ({ value: i.id, label: i.name }))} />
+              <SearchSelect value={job.instructorId || ""} onChange={v => onUpdate({ instructorId: v })} noneLabel="None" options={instructors.map(i => ({ value: i.id, label: i.name + (i.available === false ? " (away)" : "") }))} />
+              {instr?.available === false && <div className="hint" style={{ marginTop: 5, color: "var(--orange)" }}>{instr.name} is marked Away this term.</div>}
             </Field>
           </div>
           <Field label="Student groups" hint="The scheduler avoids clashes for these groups, and picks a room big enough for them.">

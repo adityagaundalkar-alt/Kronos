@@ -19,11 +19,15 @@ export function stateFromVersion(version, current) {
   return { ...saved, changelog: current?.changelog || [], settings: { ...saved.settings, semester: current?.settings?.semester ?? saved.settings?.semester ?? "" } };
 }
 
-/** Which versions to delete so at most `max` remain: automatic ones go first, oldest first. */
-export function versionsToPrune(list, max = MAX_VERSIONS) {
+const EDITOR_PRUNE_AGE = 14 * 86400000 + 3600000; // the database lets editors delete automatic copies older than 14 days
+/**
+ * Which versions to delete so at most `max` remain: automatic ones go first, oldest first. Someone who isn't an admin
+ * can only tidy away old automatic ones, so the list can grow until an admin next saves.
+ */
+export function versionsToPrune(list, max = MAX_VERSIONS, { admin = true, now = Date.now() } = {}) {
   const extra = list.length - max;
   if (extra <= 0) return [];
-  const order = [...list].sort((a, b) => (a.kind === "auto" ? 0 : 1) - (b.kind === "auto" ? 0 : 1) || a.at - b.at);
+  const order = list.filter(v => admin || (v.kind === "auto" && v.at < now - EDITOR_PRUNE_AGE)).sort((a, b) => (a.kind === "auto" ? 0 : 1) - (b.kind === "auto" ? 0 : 1) || a.at - b.at);
   return order.slice(0, extra).map(v => v.id);
 }
 

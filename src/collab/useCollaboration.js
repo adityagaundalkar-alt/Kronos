@@ -2,9 +2,10 @@
 // comments, and recovering when someone's access changes. The data syncing itself lives in
 // roomClient.js; roles and codes live in access.js and the database rules.
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { auth, ensureAuth, loadRoom, writeRoomTree, updateRoom, subscribeRoom, pushOp, subscribePresence, joinPresence, recordLogin,
+import { auth, ensureAuth, loadRoom, writeRoomTree, updateRoom, subscribeRoom, pushOp, subscribePresence, joinPresence, recordLogin, subscribeConnection,
   access, getRoomMeta, subscribeMeta, subscribeComments, newCommentId, saveComment, patchComment, deleteComment } from "../firebase.js";
 import { createRoomClient } from "../roomClient.js";
+import { browserOutbox } from "../outbox.js";
 import { uid, USER_COLORS, userColor } from "../constants.js";
 import { rememberRoom } from "../state.js";
 import { applyCommentEvent, groupByAppt, openCounts, makeComment } from "../comments.js";
@@ -18,6 +19,8 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
   const [rawPresence, setRawPresence] = useState({});
   const [tick, setTick] = useState(0);
   const [syncing, setSyncing] = useState(false);
+  const [pending, setPending] = useState(0);        // changes not confirmed by the database yet
+  const [online, setOnline] = useState(true);
   const [lastSyncAt, setLastSyncAt] = useState(null);
   const [commentMap, setCommentMap] = useState({});
   const [accessLost, setAccessLost] = useState(null); // { roomName, code } once we can no longer get back in
@@ -33,8 +36,13 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
   if (!clientRef.current) {
     clientRef.current = createRoomClient({
       api: { ensureAuth, loadRoom, writeRoomTree, updateRoom, subscribeRoom, pushOp },
-      getState, applyRemote, sanitize,
+      getState, applyRemote, sanitize, outbox: browserOutbox(),
       callbacks: {
+        onPending: setPending,
+        onResent: ({ sent, skipped }) => {
+          if (sent) toast(`Sent ${sent} change${sent === 1 ? "" : "s"} you made offline.`, "ok", 7000);
+          if (skipped) toast(`${skipped} change${skipped === 1 ? "" : "s"} you made offline ${skipped === 1 ? "was" : "were"} left out, because a teammate changed the same thing since.`, "warn", 12000);
+        },
         onRemoteChange: () => {
           const t = Date.now();
           if (t - lastToastAt.current > 8000) { lastToastAt.current = t; toast("Schedule updated by a collaborator", "info"); }
@@ -59,13 +67,13 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
   }
 
   // Connect to a room we already have access to (the database role was settled by access.join / createRoom).
-  async function attach({ rid, role, code, legacy, roomName, create }, userName, existingColor) {
+  async function attach({ rid, role, code, legacy, roomName, create, archived }, userName, existingColor) {
     const sess = {
       rid, roomCode: rid, code, role, legacy: !!legacy, roomName: roomName || "",
       userId: uid(), uid: auth.currentUser?.uid || null, userName,
       userColor: existingColor || userColor(Math.floor(Math.random() * USER_COLORS.length)),
     };
-    await client.join(rid, { userId: sess.userId, userName, uid: sess.uid }, !!create, { readOnly: role === "viewer" });
+    await client.join(rid, { userId: sess.userId, userName, uid: sess.uid }, !!create, { readOnly: role === "viewer", archived: !!archived });
     sessionRef.current = sess; setSession(sess); setAccessLost(null);
     cleanupRef.current.push(subscribePresence(rid, setRawPresence));
     cleanupRef.current.push(subscribeMeta(rid, m => {            // the term's name, and whether an admin has archived it
@@ -93,9 +101,9 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
     try {
       await ensureAuth();
       const found = await access.join(code);            // throws "Room not found" for an unknown code
-      let roomName = "";
-      try { roomName = (await getRoomMeta(found.rid))?.name || ""; } catch { /* viewers of some rooms can't read meta */ }
-      const sess = await attach({ ...found, roomName }, userName);
+      let roomName = "", archived = false;
+      try { const m = await getRoomMeta(found.rid); roomName = m?.name || ""; archived = m?.archived === true; } catch { /* viewers of some rooms can't read meta */ }
+      const sess = await attach({ ...found, roomName, archived }, userName);
       rememberRoom(found.code, roomName, found.role);
       return sessionRef.current || sess;
     } finally { busy.current = false; }
@@ -119,13 +127,13 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
   const rejoin = useCallback(async () => {
     const s = sessionRef.current;
     if (!s || busy.current) return false;
-    const { code, userName, roomName, userColor: color } = s;
+    const { code, userName, roomName, archived, userColor: color } = s;
     teardown();
     busy.current = true;
     try {
       await ensureAuth();
       const found = await access.join(code);
-      await attach({ ...found, roomName }, userName, color);
+      await attach({ ...found, roomName, archived }, userName, color);
       return true;
     } catch (e) {
       setAccessLost({ roomName, code, reason: e?.message === "Room not found" ? "code-changed" : "error" });
@@ -178,8 +186,6 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
   }, [rawPresence, tick, session]);
 
   // ── Comments ──
-  const commentMapRef = useRef({});
-  commentMapRef.current = commentMap;
   const comments = useMemo(() => ({ all: commentMap, byAppt: groupByAppt(commentMap), open: openCounts(commentMap) }), [commentMap]);
   const commentApi = useMemo(() => ({
     async add(apptId, text) {
@@ -203,14 +209,20 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
       if (!s) return;
       try { await deleteComment(s.rid, c.id); } catch { toast("Couldn't delete the comment", "warn"); }
     },
-    /** Best-effort tidy-up when a session is deleted. */
-    async removeForAppt(apptId) {
-      const s = sessionRef.current;
-      if (!s || !can(s.role, "moderate")) return;
-      const ids = Object.values(commentMapRef.current).filter(c => c.apptId === apptId).map(c => c.id);
-      await Promise.all(ids.map(id => deleteComment(s.rid, id).catch(() => {})));
-    },
   }), []);
+  // Connected or not. Short gaps are normal (waking the laptop, changing network), so only a longer one counts.
+  useEffect(() => {
+    let t = null;
+    const off = subscribeConnection(up => { clearTimeout(t); if (up) setOnline(true); else t = setTimeout(() => setOnline(false), 4000); });
+    return () => { clearTimeout(t); off(); };
+  }, []);
+  // Closing the tab with unsent changes: the browser asks first.
+  useEffect(() => {
+    if (!pending) return;
+    const warn = e => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [pending]);
   useEffect(() => () => { // leave cleanly if the component unmounts
     client.leave();
     cleanupRef.current.forEach(fn => { try { fn(); } catch { /* ignore */ } });
@@ -219,7 +231,7 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
 
   const role = session?.role || null;
   return {
-    session, role, canEdit: !session || (can(role, "edit") && !session.archived), archived: !!session?.archived, presence, syncing, lastSyncAt,
+    session, role, canEdit: !session || (can(role, "edit") && !session.archived), archived: !!session?.archived, presence, syncing, lastSyncAt, pending, online,
     comments, commentApi, accessLost, clearAccessLost: () => setAccessLost(null),
     joinRoom, createRoom, leaveRoom, rejoin, setArchived, upgradeLegacy, updateSessionCode, pushDiff, setPresenceFields,
   };

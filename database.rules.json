@@ -13,7 +13,15 @@
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && (auth.uid === $uid || (auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')))",
-        ".validate": "!newData.exists() || !newData.child('name').exists() || (newData.child('name').isString() && newData.child('name').val().length <= 100)"
+        "name": {
+          ".validate": "newData.isString() && newData.val().length <= 100"
+        },
+        "email": {
+          ".validate": "newData.val() === auth.token.email"
+        },
+        "provider": {
+          ".validate": "newData.val() === 'code' || (newData.val() === 'google' && auth.token.firebase.sign_in_provider !== 'anonymous')"
+        }
       }
     },
     "codes": {
@@ -28,37 +36,299 @@
       "$rid": {
         ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) && !newData.exists()",
         "meta": {
-          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
-          ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()))"
+          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+          ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()))",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length <= 300"
+          }
         },
         "v2": {
-          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
-          ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true"
+          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()))",
+          ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true && !data.exists() && newData.exists()",
+          "appointments": {
+            ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+            "$id": {
+              ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true",
+              ".validate": "newData.hasChildren(['id','weekNum','dayIdx','timeId'])",
+              "id": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "weekNum": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 200"
+              },
+              "dayIdx": {
+                ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 6"
+              },
+              "timeId": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "courseId": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "instructorId": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "roomId": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "sectionId": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "courseName": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              },
+              "courseCode": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              },
+              "section": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              },
+              "notes": {
+                ".validate": "newData.isString() && newData.val().length <= 10000"
+              },
+              "ta": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              },
+              "kind": {
+                ".validate": "newData.isString() && newData.val().length <= 20"
+              },
+              "start": {
+                ".validate": "newData.isString() && newData.val().length <= 10"
+              },
+              "end": {
+                ".validate": "newData.isString() && newData.val().length <= 10"
+              },
+              "groupIds": {
+                "$i": {
+                  ".validate": "(newData.isString() || newData.isNumber())"
+                }
+              }
+            }
+          },
+          "courses": {
+            ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+            "$id": {
+              ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true",
+              ".validate": "newData.hasChildren(['id'])",
+              "id": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              },
+              "code": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              },
+              "category": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              }
+            }
+          },
+          "instructors": {
+            ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+            "$id": {
+              ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true",
+              ".validate": "newData.hasChildren(['id'])",
+              "id": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              },
+              "dept": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              }
+            }
+          },
+          "rooms": {
+            ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+            "$id": {
+              ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true",
+              ".validate": "newData.hasChildren(['id'])",
+              "id": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              },
+              "building": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              },
+              "type": {
+                ".validate": "newData.isString() && newData.val().length <= 100"
+              }
+            }
+          },
+          "groups": {
+            ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+            "$id": {
+              ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true",
+              ".validate": "newData.hasChildren(['id'])",
+              "id": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              }
+            }
+          },
+          "holidays": {
+            ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+            "$id": {
+              ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true",
+              ".validate": "newData.hasChildren(['id'])",
+              "id": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              },
+              "date": {
+                ".validate": "newData.isString() && newData.val().length <= 10"
+              }
+            }
+          },
+          "slots": {
+            ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+            "$id": {
+              ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true",
+              ".validate": "newData.hasChildren(['id'])",
+              "id": {
+                ".validate": "(newData.isString() || newData.isNumber())"
+              },
+              "label": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              },
+              "short": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              }
+            }
+          },
+          "contacts": {
+            ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()))",
+            "$id": {
+              ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true",
+              ".validate": "newData.hasChildren(['email'])",
+              "email": {
+                ".validate": "newData.isString() && newData.val().length <= 300"
+              }
+            }
+          },
+          "changelog": {
+            ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()))",
+            "$key": {
+              ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true && newData.exists() && (!data.exists() || (newData.child('at').val() === data.child('at').val() && newData.child('action').val() === data.child('action').val() && newData.child('detail').val() === data.child('detail').val() && newData.child('by').val() === data.child('by').val()))",
+              ".validate": "newData.hasChildren(['at','action'])",
+              "at": {
+                ".validate": "newData.isNumber()"
+              },
+              "action": {
+                ".validate": "newData.isString() && newData.val().length <= 300"
+              },
+              "detail": {
+                ".validate": "newData.isString() && newData.val().length <= 10000"
+              },
+              "by": {
+                ".validate": "newData.isString() && newData.val().length <= 100"
+              }
+            }
+          },
+          "config": {
+            ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+            ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true",
+            ".validate": "newData.hasChildren()",
+            "week1Start": {
+              ".validate": "newData.isString() && newData.val().length <= 10"
+            },
+            "settings": {
+              "institution": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              },
+              "semester": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              },
+              "logo": {
+                ".validate": "newData.isString() && newData.val().length <= 3000000"
+              }
+            }
+          }
         },
         "state": {
-          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
-          ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true"
+          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()))"
         },
         "ops": {
-          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
-          ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true"
+          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()))",
+          "$oid": {
+            ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true && !data.exists() && newData.child('uid').val() === auth.uid",
+            ".validate": "newData.hasChildren(['at','type','uid'])",
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "type": {
+              ".validate": "newData.isString() && newData.val().length <= 300"
+            },
+            "detail": {
+              ".validate": "newData.isString() && newData.val().length <= 10000"
+            },
+            "userName": {
+              ".validate": "newData.isString() && newData.val().length <= 100"
+            },
+            "userId": {
+              ".validate": "newData.isString() && newData.val().length <= 100"
+            },
+            "id": {
+              ".validate": "newData.isString() && newData.val().length <= 100"
+            }
+          }
         },
         "versions": {
-          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()))",
           "$vid": {
-            ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true && (!data.exists() || !newData.exists())",
+            ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && root.child('rooms/'+$rid+'/meta/archived').val() !== true && ((!data.exists() && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()))) || (!newData.exists() && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || ((root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) && data.child('kind').val() === 'auto' && data.child('at').val() < now - 1209600000))))",
             ".validate": "newData.hasChildren(['name','at','data']) && newData.child('name').isString() && newData.child('name').val().length <= 120 && newData.child('data').isString() && newData.child('data').val().length <= 1500000"
           }
         },
         "presence": {
-          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
-          ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))"
+          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+          "$pid": {
+            ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists())) && (!data.exists() || !data.child('uid').exists() || data.child('uid').val() === auth.uid) && (!newData.exists() || newData.child('uid').val() === auth.uid)",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 100"
+            },
+            "color": {
+              ".validate": "newData.isString() && newData.val().length <= 30"
+            },
+            "tab": {
+              ".validate": "newData.isString() && newData.val().length <= 50"
+            },
+            "editing": {
+              ".validate": "newData.isString() && newData.val().length <= 100"
+            },
+            "role": {
+              ".validate": "(newData.val() === 'viewer' || (newData.val() === 'editor' && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()))) || (newData.val() === 'admin' && ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists())))"
+            }
+          }
         },
         "comments": {
-          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
+          ".read": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists()))",
           "$cid": {
-            ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true && (!data.exists() ? newData.child('uid').val() === auth.uid : (data.child('uid').val() === auth.uid || (!root.child('rooms/'+$rid+'/secrets').exists() || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()))))",
-            ".validate": "newData.hasChildren(['apptId','uid','name','text','at']) && newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 2000 && (!data.exists() || newData.child('uid').val() === data.child('uid').val())"
+            ".write": "auth != null && $rid.matches(/^[A-Za-z0-9]{6,24}$/) && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/viewer').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/viewer').val()+'/'+auth.uid).exists())) && root.child('rooms/'+$rid+'/meta/archived').val() !== true && (!data.exists() ? newData.child('uid').val() === auth.uid : (data.child('uid').val() === auth.uid || (((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists())) && (!newData.exists() || (newData.child('text').val() === data.child('text').val() && newData.child('name').val() === data.child('name').val())))))",
+            ".validate": "newData.hasChildren(['apptId','uid','name','text','at']) && newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 2000 && (!data.exists() || newData.child('uid').val() === data.child('uid').val())",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 100"
+            },
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "apptId": {
+              ".validate": "(newData.isString() || newData.isNumber())"
+            },
+            "resolved": {
+              ".validate": "newData.isBoolean()"
+            },
+            "role": {
+              ".validate": "(data.exists() && newData.val() === data.val()) || (!data.exists() && (newData.val() === 'viewer' || (newData.val() === 'editor' && ((root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists()) || (root.child('rooms/'+$rid+'/secrets/editor').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/editor').val()+'/'+auth.uid).exists()) || ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()))) || (newData.val() === 'admin' && ((auth != null && auth.token.email_verified === true && (auth.token.email === 'aditya.gaundalkar@gmail.com')) || root.child('rooms/'+$rid+'/secrets/admin').exists() && root.child('rooms/'+$rid+'/access/'+root.child('rooms/'+$rid+'/secrets/admin').val()+'/'+auth.uid).exists()))))"
+            }
           }
         },
         "secrets": {

@@ -87,15 +87,16 @@ describe("joining", () => {
 
 describe("what each role can do to the timetable", () => {
   const v2 = () => `rooms/${room.rid}/v2`;
+  const session = (id, extra = {}) => ({ id, weekNum: 1, dayIdx: 0, timeId: "am", ...extra });
   it("admin and editor read and write", async () => {
     for (const p of [alice, bob]) {
       expect((await p.store.get(v2())).courses.c1.name).toBe("Intro");
-      await p.store.update(v2(), { [`appointments/${p.uid}`]: { id: p.uid, weekNum: 1 } });
+      await p.store.update(v2(), { [`appointments/${p.uid}`]: session(p.uid) });
     }
     expect(Object.keys((await alice.store.get(v2())).appointments).sort()).toEqual(["alice", "bob"]);
   });
   it("viewer reads but cannot write, update or delete", async () => {
-    expect((await cara.store.get(v2())).courses.c1.name).toBe("Intro");
+    expect((await cara.store.get(`${v2()}/courses`)).c1.name).toBe("Intro");
     await expect(cara.store.set(`${v2()}/courses/c2`, { id: "c2" })).rejects.toMatchObject(denied);
     await expect(cara.store.update(v2(), { "courses/c1/name": "Hacked" })).rejects.toMatchObject(denied);
     await expect(cara.store.remove(`${v2()}/courses/c1`)).rejects.toMatchObject(denied);
@@ -105,16 +106,16 @@ describe("what each role can do to the timetable", () => {
   it("viewer cannot write the activity log or room details either", async () => {
     await expect(cara.store.set(`rooms/${room.rid}/ops/x`, { type: "x" })).rejects.toMatchObject(denied);
     await expect(cara.store.set(`rooms/${room.rid}/meta/name`, "Renamed")).rejects.toMatchObject(denied);
-    await bob.store.set(`rooms/${room.rid}/ops/x`, { type: "edit" });
+    await bob.store.set(`rooms/${room.rid}/ops/x`, { type: "edit", at: 1, uid: "bob" });
   });
   it("editor cannot change room details (admin only)", async () => {
     await expect(bob.store.set(`rooms/${room.rid}/meta/name`, "Renamed")).rejects.toMatchObject(denied);
     await alice.store.set(`rooms/${room.rid}/meta/name`, "Renamed");
   });
   it("everyone who joined can announce presence and see it", async () => {
-    for (const p of [alice, bob, cara]) await p.store.set(`rooms/${room.rid}/presence/${p.uid}`, { name: p.uid });
+    for (const p of [alice, bob, cara]) await p.store.set(`rooms/${room.rid}/presence/${p.uid}`, { name: p.uid, uid: p.uid });
     expect(Object.keys(await bob.store.get(`rooms/${room.rid}/presence`))).toHaveLength(3);
-    await expect(mallory.store.set(`rooms/${room.rid}/presence/m`, { name: "m" })).rejects.toMatchObject(denied);
+    await expect(mallory.store.set(`rooms/${room.rid}/presence/m`, { name: "m", uid: "mallory" })).rejects.toMatchObject(denied);
   });
 });
 
@@ -227,7 +228,7 @@ describe("rotating and switching off codes", () => {
     expect(fresh).toBe("NEWEDIT1");
     await expect(bob.store.set(`rooms/${room.rid}/v2/courses/c9`, { id: "c9" })).rejects.toMatchObject(denied);
     await expect(bob.store.get(`rooms/${room.rid}/v2`)).rejects.toMatchObject(denied);
-    expect((await cara.store.get(`rooms/${room.rid}/v2`)).courses.c1.name).toBe("Intro");
+    expect((await cara.store.get(`rooms/${room.rid}/v2/courses`)).c1.name).toBe("Intro");
     await alice.store.set(`rooms/${room.rid}/v2/courses/c9`, { id: "c9" });
     // the old code no longer opens anything; the new one does
     expect(await dave.access.resolve(room.codes.editor)).toBeNull();
@@ -247,21 +248,21 @@ describe("rotating and switching off codes", () => {
     expect(before).toBeTruthy();
     await mallory.access.join("NEWADMIN");
     await mallory.access.rotate(room.rid, "viewer", { makeCode: () => "NEWVIEW1" }); // proves she is admin now
-    await expect(cara.store.get(`rooms/${room.rid}/v2`)).rejects.toMatchObject(denied);
+    await expect(cara.store.get(`rooms/${room.rid}/v2/courses`)).rejects.toMatchObject(denied);
     expect(co).toBeTruthy();
   });
   it("switching the read-only link off and on again", async () => {
     await alice.access.disableViewer(room.rid);
-    await expect(cara.store.get(`rooms/${room.rid}/v2`)).rejects.toMatchObject(denied);
+    await expect(cara.store.get(`rooms/${room.rid}/v2/courses`)).rejects.toMatchObject(denied);
     expect(await dave.access.resolve(room.codes.viewer)).toBeNull();
     expect((await bob.store.get(`rooms/${room.rid}/v2`)).courses.c1.name).toBe("Intro"); // editors unaffected
     expect(await bob.access.getCodes(room.rid)).toEqual({ editor: room.codes.editor });
     const fresh = await alice.access.enableViewer(room.rid, { makeCode: () => "NEWVIEW2" });
     await dave.access.join(fresh);
-    expect((await dave.store.get(`rooms/${room.rid}/v2`)).courses.c1.name).toBe("Intro");
+    expect((await dave.store.get(`rooms/${room.rid}/v2/courses`)).c1.name).toBe("Intro");
     await expect(dave.store.set(`rooms/${room.rid}/v2/x`, 1)).rejects.toMatchObject(denied);
     // old viewers must use the new link
-    await expect(cara.store.get(`rooms/${room.rid}/v2`)).rejects.toMatchObject(denied);
+    await expect(cara.store.get(`rooms/${room.rid}/v2/courses`)).rejects.toMatchObject(denied);
   });
   it("a removed viewer cannot sneak back in by re-claiming the old code", async () => {
     await alice.access.disableViewer(room.rid);
@@ -271,10 +272,9 @@ describe("rotating and switching off codes", () => {
 
 describe("older rooms (no roles)", () => {
   const LEGACY = "ABCD2345";
-  beforeEach(async () => {
-    // exactly what the previous version of the app wrote
-    await mallory.store.set(`rooms/${LEGACY}/meta`, { name: "Old room", ownerId: "mallory", createdAt: 1 });
-    await mallory.store.set(`rooms/${LEGACY}/v2/config`, { week1Start: "2026-01-05" });
+  beforeEach(() => {
+    // exactly what the previous version of the app left in the database (rooms like this can no longer be made)
+    db.tree.rooms[LEGACY] = { meta: { name: "Old room", ownerId: "mallory", createdAt: 1 }, v2: { config: { week1Start: "2026-01-05" } } };
   });
   it("still open to anyone with the code, as before", async () => {
     const found = await dave.access.resolve(LEGACY);
@@ -359,10 +359,11 @@ describe("saved versions", () => {
   const vpath = id => `rooms/${room.rid}/versions/${id}`;
   const version = (extra = {}) => ({ name: "Before import", at: 1, by: "Alice", data: "{}", ...extra });
 
-  it("editors and admins can save one; every member can read them", async () => {
+  it("editors and admins can save and read them; viewers can't read them", async () => {
     await alice.store.set(vpath("v1"), version());
     await bob.store.set(vpath("v2"), version({ name: "Mine" }));
-    expect(Object.keys(await cara.store.get(`rooms/${room.rid}/versions`))).toHaveLength(2);
+    expect(Object.keys(await bob.store.get(`rooms/${room.rid}/versions`))).toHaveLength(2);
+    await expect(cara.store.get(`rooms/${room.rid}/versions`)).rejects.toMatchObject(denied);
   });
   it("viewers and outsiders cannot save, and outsiders cannot read", async () => {
     await expect(cara.store.set(vpath("v1"), version())).rejects.toMatchObject(denied);
@@ -370,12 +371,22 @@ describe("saved versions", () => {
     await alice.store.set(vpath("v1"), version());
     await expect(mallory.store.get(vpath("v1"))).rejects.toMatchObject(denied);
   });
-  it("a saved version cannot be rewritten, only deleted", async () => {
+  it("a saved version cannot be rewritten, and only an admin can delete it", async () => {
     await bob.store.set(vpath("v1"), version());
     await expect(bob.store.set(vpath("v1"), version({ data: "{\"x\":1}" }))).rejects.toMatchObject(denied);
     await expect(alice.store.update(vpath("v1"), { name: "renamed" })).rejects.toMatchObject(denied);
-    await bob.store.remove(vpath("v1"));
+    await expect(bob.store.remove(vpath("v1"))).rejects.toMatchObject(denied);
+    await alice.store.remove(vpath("v1"));
     expect(await alice.store.get(vpath("v1"))).toBeNull();
+  });
+  it("editors can tidy away automatic copies older than two weeks, but not recent ones", async () => {
+    const day = 86400000;
+    await bob.store.set(vpath("old"), version({ kind: "auto", at: Date.now() - 15 * day }));
+    await bob.store.set(vpath("new"), version({ kind: "auto", at: Date.now() - day }));
+    await bob.store.set(vpath("named"), version({ kind: "manual", at: Date.now() - 30 * day }));
+    await bob.store.remove(vpath("old"));
+    await expect(bob.store.remove(vpath("new"))).rejects.toMatchObject(denied);
+    await expect(bob.store.remove(vpath("named"))).rejects.toMatchObject(denied);
   });
   it("must be well formed and not oversized", async () => {
     await expect(alice.store.set(vpath("v1"), { name: "x", at: 1 })).rejects.toMatchObject(denied);
@@ -384,7 +395,89 @@ describe("saved versions", () => {
   it("an archived term takes no new versions", async () => {
     await alice.access.setArchived(room.rid, true);
     await expect(alice.store.set(vpath("v1"), version())).rejects.toMatchObject(denied);
-    expect(await cara.store.get(`rooms/${room.rid}/versions`)).toBeNull();
+    expect(await bob.store.get(`rooms/${room.rid}/versions`)).toBeNull();
+  });
+});
+
+describe("what stays private, and what nobody can tamper with", () => {
+  const v2 = p => `rooms/${room.rid}/v2/${p}`;
+  const no = p => expect(p).rejects.toMatchObject(denied);
+
+  it("viewers can't read instructors' emails, the history or the activity log", async () => {
+    await bob.store.set(v2("contacts/i1"), { email: "ann@uni.example" });
+    await bob.store.set(v2("changelog/1_a"), { at: 1, action: "Session moved", detail: "", by: "Bob" });
+    for (const p of ["v2", "v2/contacts", "v2/contacts/i1", "v2/changelog", "ops", "versions"]) await no(cara.store.get(`rooms/${room.rid}/${p}`));
+    for (const c of ["appointments", "courses", "instructors", "rooms", "groups", "holidays", "slots", "config"]) await cara.store.get(v2(c));
+    expect(await bob.store.get(v2("contacts/i1/email"))).toBe("ann@uni.example");
+  });
+  it("history can be added to but not changed or erased, not even by an admin", async () => {
+    const entry = { at: 1, action: "Session moved", detail: "x", by: "Bob" };
+    await bob.store.set(v2("changelog/1_a"), entry);
+    await bob.store.set(v2("changelog/1_a"), entry); // sending the same entry again is harmless
+    for (const p of [alice, bob]) {
+      await no(p.store.set(v2("changelog/1_a"), { ...entry, by: "Cara" }));
+      await no(p.store.remove(v2("changelog/1_a")));
+      await no(p.store.remove(v2("changelog")));
+    }
+  });
+  it("activity entries carry the writer's own identity and can't be changed or erased", async () => {
+    const at = `rooms/${room.rid}/ops/o1`, op = { at: 1, type: "edit", uid: "bob", userName: "Bob" };
+    await no(bob.store.set(at, { ...op, uid: "alice" }));
+    await bob.store.set(at, op);
+    await no(bob.store.set(at, { ...op, type: "other" }));
+    for (const p of [alice, bob]) { await no(p.store.remove(at)); await no(p.store.remove(`rooms/${room.rid}/ops`)); }
+  });
+  it("the timetable can't be wiped or replaced in one go", async () => {
+    for (const p of [alice, bob]) {
+      await no(p.store.remove(`rooms/${room.rid}/v2`));
+      await no(p.store.set(`rooms/${room.rid}/v2`, { config: { week1Start: "2026-01-05" } }));
+      await no(p.store.remove(v2("courses")));
+    }
+  });
+  it("records with the wrong shape are refused", async () => {
+    const good = { id: "a", weekNum: 1, dayIdx: 0, timeId: "am", courseName: "Intro", groupIds: ["g1"] };
+    await bob.store.set(v2("appointments/a"), good);
+    await no(bob.store.set(v2("appointments/b"), { id: "b" }));
+    await no(bob.store.set(v2("appointments/b"), { ...good, dayIdx: 9 }));
+    await no(bob.store.set(v2("appointments/b"), { ...good, courseName: { x: 1 } }));
+    await no(bob.store.set(v2("appointments/b"), { ...good, groupIds: [{ x: 1 }] }));
+    await no(bob.store.set(v2("appointments/b"), "text"));
+    await no(bob.store.set(v2("courses/c2"), { id: "c2", name: { a: 1 } }));
+    await no(bob.store.set(v2("anything/x"), { id: "x" }));
+  });
+  it("comments show the real role, and only their author can change the words", async () => {
+    const at = id => `rooms/${room.rid}/comments/${id}`;
+    const c = { apptId: "a1", uid: "cara", name: "Cara", text: "hi", at: 1, role: "viewer" };
+    await no(cara.store.set(at("c1"), { ...c, role: "admin" }));
+    await no(cara.store.set(at("c1"), { ...c, role: "editor" }));
+    await no(cara.store.set(at("c1"), { ...c, name: { x: 1 } }));
+    await cara.store.set(at("c1"), c);
+    await no(cara.store.update(at("c1"), { role: "admin" }));
+    await no(bob.store.update(at("c1"), { text: "something else" }));
+    await bob.store.update(at("c1"), { resolved: true });
+    await alice.store.set(at("c2"), { ...c, uid: "alice", name: "Alice", role: "admin" });
+  });
+  it("people can only change their own entry in the online list, with their real role", async () => {
+    const at = id => `rooms/${room.rid}/presence/${id}`;
+    await alice.store.set(at("a"), { uid: "alice", name: "Alice", role: "admin", at: 1 });
+    await no(cara.store.remove(at("a")));
+    await no(cara.store.remove(`rooms/${room.rid}/presence`));
+    await no(cara.store.set(at("x"), { uid: "alice", name: "Alice" }));
+    await no(cara.store.set(at("x"), { uid: "cara", name: "Cara", role: "admin" }));
+    await cara.store.set(at("x"), { uid: "cara", name: "Cara", role: "viewer" });
+    await alice.store.update(at("a"), { at: 2 });
+    await alice.store.remove(at("a"));
+  });
+  it("nothing can be stored in a term that doesn't exist", async () => {
+    for (const p of ["v2", "v2/config", "meta", "presence/x", "comments/c", "ops/o", "versions/v"]) {
+      await no(mallory.store.set(`rooms/madeuproom1/${p}`, { uid: "mallory", name: "x", at: 1, week1Start: "x", data: "x", type: "x", text: "x", apptId: "a" }));
+      await no(mallory.store.get(`rooms/madeuproom1/${p}`));
+    }
+  });
+  it("a login record can't claim another address or account type", async () => {
+    await no(mallory.store.update("logins/mallory", { email: "someone@uni.example" }));
+    await no(mallory.store.update("logins/mallory", { provider: "google" }));
+    await db.as("g1", "google.com", { email: "g1@uni.example" }).update("logins/g1", { email: "g1@uni.example", provider: "google", name: "G" });
   });
 });
 
@@ -421,7 +514,7 @@ describe("super admin", () => {
     expect(fresh).toBe("NEWEDIT1");
     await expect(bob.store.get(`rooms/${room.rid}/v2`)).rejects.toMatchObject(denied); // old editor code is gone
     await s.remove(`rooms/${room.rid}/access/${room.codes.viewer}/cara`);
-    await expect(cara.store.get(`rooms/${room.rid}/v2`)).rejects.toMatchObject(denied);
+    await expect(cara.store.get(`rooms/${room.rid}/v2/courses`)).rejects.toMatchObject(denied);
     for (const c of [room.codes.admin, "NEWEDIT1", room.codes.viewer]) await s.remove(`codes/${c}`);
     await s.remove(`rooms/${room.rid}`);
     expect(db.tree.rooms?.[room.rid]).toBeUndefined();

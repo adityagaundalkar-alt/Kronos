@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { auth, ensureAuth, access, subscribeOps } from "../firebase.js";
+import { iso, mondayOf, isMonday, parseISO, fmtLong } from "../dates.js";
 import { ROLE_LABEL, ROLE_BLURB, normalizeCode, isValidCode, joinLink } from "../access.js";
 import { Modal, Field, Btn, Avatar, Segmented } from "../ui/kit.jsx";
 import Icon from "../ui/Icon.jsx";
@@ -19,13 +20,14 @@ const denied = e => e?.code === "PERMISSION_DENIED" || /permission/i.test(e?.mes
 /**
  * Start a new term (from scratch, or reusing the people and places of an earlier one) or join one with a code.
  *   terms: terms this person already belongs to, [{ code, name, role, archived }], offered as the source to copy from
- *   onCreate(termName, userName, { copyFrom })   copyFrom is a term's code, or null for a blank term
+ *   onCreate(termName, userName, { copyFrom, classes, week1Start })   copyFrom is a term's code, or null for a blank term; classes: copy its weekly pattern too
  *   onJoin(code, userName)
  */
 export function CollabModal({ onCreate, onJoin, onClose, defaultName, initialCode = "", initialMode = "create", terms = [] }) {
   const [mode, setMode] = useState(initialCode ? "join" : initialMode);
   const [termName, setTermName] = useState("");
-  const [start, setStart] = useState("scratch"); // scratch | copy
+  const [start, setStart] = useState("scratch"); // scratch | copy | classes
+  const [week1, setWeek1] = useState(() => iso(mondayOf()));
   const [copyFrom, setCopyFrom] = useState(terms[0]?.code || "");
   const [joinCode, setJoinCode] = useState(initialCode);
   const [userName, setUserName] = useState(auth.currentUser?.displayName || defaultName || "");
@@ -35,9 +37,10 @@ export function CollabModal({ onCreate, onJoin, onClose, defaultName, initialCod
   async function submitCreate() {
     if (!userName.trim()) return setError("Enter your name so the team knows who you are.");
     if (!termName.trim()) return setError("Give the term a name, for example \"Term 1 – 2026\".");
-    if (start === "copy" && !copyFrom) return setError("Choose which earlier term to reuse people and rooms from.");
+    if (start !== "scratch" && !copyFrom) return setError("Choose which earlier term to copy from.");
+    if (!isMonday(week1)) return setError("Week 1 has to start on a Monday.");
     setLoading(true); setError("");
-    try { await onCreate(termName.trim(), userName.trim(), { copyFrom: start === "copy" ? copyFrom : null }); }
+    try { await onCreate(termName.trim(), userName.trim(), { copyFrom: start === "scratch" ? null : copyFrom, classes: start === "classes", week1Start: week1 }); }
     catch (e) {
       setError(denied(e)
         ? "The database refused to create the term. Publish the latest database.rules.json in Firebase (Realtime Database, Rules) and try again."
@@ -83,11 +86,21 @@ export function CollabModal({ onCreate, onJoin, onClose, defaultName, initialCod
             <Field label="Term name" required hint="Everyone sees this name.">
               <input value={termName} onChange={e => setTermName(e.target.value)} placeholder="e.g. Term 1 – 2026" onKeyDown={e => e.key === "Enter" && submitCreate()} />
             </Field>
+            <Field label="Week 1 starts on" required hint="A Monday. You can change it later in Settings.">
+              <input type="date" value={week1} onChange={e => setWeek1(e.target.value)} />
+            </Field>
+            {week1 && !isMonday(week1) && (
+              <div className="callout warn" role="status" style={{ marginBottom: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <span style={{ flex: 1 }}>{fmtLong(parseISO(week1))} isn't a Monday.</span>
+                <Btn variant="outline" onClick={() => setWeek1(iso(mondayOf(parseISO(week1))))}>Use {fmtLong(mondayOf(parseISO(week1)))}</Btn>
+              </div>
+            )}
             <fieldset style={{ border: 0, padding: 0, margin: "0 0 14px", minWidth: 0 }}>
               <legend style={{ fontSize: 14, fontWeight: 600, marginBottom: 8, padding: 0 }}>How do you want to start?</legend>
               {choice("scratch", "Start from scratch", "An empty term. You add the courses, instructors, rooms and groups.")}
               {choice("copy", "Reuse people and rooms from an earlier term", terms.length ? "Copies instructors, rooms, student groups and time slots. Classes are not copied." : "You have no earlier term on this device or account yet.")}
-              {start === "copy" && terms.length > 0 && (
+              {terms.length > 0 && choice("classes", "Copy last term's weekly pattern", "Also copies the courses and every class, in the same week, day, time and room. Holidays and comments are not copied.")}
+              {start !== "scratch" && terms.length > 0 && (
                 <select aria-label="Earlier term to copy from" value={copyFrom} onChange={e => setCopyFrom(e.target.value)} style={{ marginBottom: 6 }}>
                   {terms.map(t => <option key={t.code} value={t.code}>{t.name || "Term"}{t.archived ? " (archived)" : ""}</option>)}
                 </select>
@@ -134,19 +147,24 @@ export function downloadCodes(termName, codes) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** Shown to an admin whose rights live only in this browser. */
-export function AdminKeepBanner({ session, onSignIn }) {
-  const key = `kronos_admin_note_${session.rid}`;
-  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(key) === "1"; } catch { return false; } });
-  if (hidden) return null;
-  const hide = () => { setHidden(true); try { localStorage.setItem(key, "1"); } catch { /* private mode */ } };
+/** For an admin whose rights live only in this browser: a small button in the bar, with the explanation behind it. */
+function KeepAdmin({ session, onSignIn }) {
+  const [open, setOpen] = useState(false);
   return (
-    <div className="callout warn" role="status" style={{ margin: "8px 16px 0", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-      <span style={{ flex: 1, minWidth: 220, fontSize: 14 }}><b>You are the admin on this browser only.</b> If you clear its data you lose admin. Sign in with Google to keep it on any device, or save the codes.</span>
-      <Btn variant="primary" size="sm" onClick={onSignIn}>Sign in with Google</Btn>
-      <Btn variant="outline" size="sm" onClick={() => downloadCodes(session.roomName, { admin: session.code })}>Save admin code</Btn>
-      <Btn variant="ghost" size="sm" onClick={hide}>Not now</Btn>
-    </div>
+    <>
+      <button type="button" className="pill warn" onClick={() => setOpen(true)} title="You are the admin on this browser only"><Icon name="lock" size={13} /><span className="hide-sm">Keep your admin access</span></button>
+      {open && (
+        <Modal title="Keep your admin access" onClose={() => setOpen(false)} width={460}>
+          <div style={{ padding: 20 }}>
+            <p style={{ fontSize: 14.5, lineHeight: 1.5, marginBottom: 16 }}>You are the admin on this browser only. If its data is cleared, you lose admin. Sign in with Google to keep it on any device, or save the admin code.</p>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Btn variant="primary" size="md" onClick={() => { setOpen(false); onSignIn(); }}>Sign in with Google</Btn>
+              <Btn variant="outline" size="md" onClick={() => downloadCodes(session.roomName, { admin: session.code })}>Save admin code</Btn>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -289,28 +307,29 @@ export function ShareModal({ session, onClose, toast, onUpgrade, onAdminCodeChan
 }
 
 // ═══════════════════════════ Room bar ═══════════════════════════
-export function RoomBar({ session, presence, syncing, lastSyncAt, onShare, onLeave }) {
-  const [, setNow] = useState(0);
-  useEffect(() => { const t = setInterval(() => setNow(x => x + 1), 5000); return () => clearInterval(t); }, []);
+export function RoomBar({ session, presence, online, pending, synced, onKeepAdmin, onShare, onLeave }) {
   const others = Object.entries(presence).filter(([id]) => id !== session.userId);
-  const secs = lastSyncAt ? Math.max(0, Math.round((Date.now() - lastSyncAt) / 1000)) : null;
+  const unsent = `${pending} change${pending === 1 ? "" : "s"} not saved`;
+  const [tone, text, title] = !online ? ["bad", pending ? `Offline, ${unsent}` : "Offline", "Keep this tab open. Your changes are sent when the connection is back. If you close it, they are sent the next time you open this term in this browser."]
+    : pending ? ["pulse", "Saving…", "Sending your changes"]
+    : ["", synced ? "Saved" : "Connected", "Everything is saved in the term"];
   return (
     <div className="roombar">
-      <strong style={{ fontSize: 14, maxWidth: "28ch", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{session.roomName || "Shared term"}</strong>
+      <strong className="room-name" title={session.roomName}>{session.roomName || "Shared term"}</strong>
       <RolePill role={session.role} />
       {session.archived && <span className="pill warn">Archived</span>}
-      <div className="grow" style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-        <div style={{ display: "flex", alignItems: "center" }} aria-label={`${others.length + 1} online`}>
+      <div className="grow">
+        <div className="hide-sm" style={{ display: "flex", alignItems: "center" }} aria-hidden="true">
           <span title={session.userName + " (you)"}><Avatar name={session.userName} color={session.userColor} size={24} /></span>
           {others.slice(0, 6).map(([id, p]) => <span key={id} style={{ marginLeft: -6 }}><Avatar name={p.name} color={p.color} size={24} /></span>)}
           {others.length > 6 && <span className="badge" style={{ marginLeft: 4 }}>+{others.length - 6}</span>}
         </div>
-        <span className="status">{others.length === 0 ? "Just you" : `${others.length + 1} online`}</span>
-        {syncing ? <span className="status"><span className="dot pulse" />Syncing</span>
-          : secs !== null ? <span className="status" title="Last change received or sent"><span className="dot" />Up to date</span> : null}
+        <span className="status hide-sm">{others.length === 0 ? "Just you" : `${others.length + 1} online`}</span>
+        <span className={`status${online ? "" : " offline"}`} role="status" title={title}><span className={`dot ${tone}`} /><span className={online ? "hide-sm" : ""}>{text}</span></span>
       </div>
-      <Btn variant="outline" onClick={onShare}><Icon name="share" size={15} /> {session.role === "viewer" ? "Share link" : "Share"}</Btn>
-      <Btn variant="ghost" onClick={onLeave}><Icon name="logout" size={15} /> Switch term</Btn>
+      {onKeepAdmin && <KeepAdmin session={session} onSignIn={onKeepAdmin} />}
+      <Btn variant="outline" onClick={onShare} label="Share"><Icon name="share" size={15} /> <span className="hide-sm">{session.role === "viewer" ? "Share link" : "Share"}</span></Btn>
+      <Btn variant="ghost" onClick={onLeave} label="Switch term"><Icon name="logout" size={15} /> <span className="hide-sm">Switch term</span></Btn>
     </div>
   );
 }
@@ -372,7 +391,7 @@ export function ActivityFeed({ roomCode, presence, selfId }) {
               <span style={{ fontWeight: 600 }}>{op.userName || "Someone"}</span>
               <span style={{ color: "var(--muted)" }}> {op.type || "made a change"}</span>
               {op.detail && <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 1 }}>{op.detail}</div>}
-              <div style={{ font: "500 12px var(--mono)", color: "var(--muted2)", marginTop: 2 }}>{new Date(op.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</div>
+              <div style={{ fontSize: 13, color: "var(--muted)", marginTop: 2 }}>{new Date(op.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</div>
             </div>
           </div>
         ))}

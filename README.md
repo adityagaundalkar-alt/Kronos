@@ -6,6 +6,8 @@ A full-featured academic timetable scheduling app built with React + Vite.
 - Visual weekly schedule grid (Orientation + 16 weeks)
 - Auto-scheduler that places whole courses at once: per-week flexibility, holidays, room capacity from student-group sizes, instructor availability and load, soft preferences (days / times), pinned sessions it never moves, a live preview of which times work, and plain-language reasons when something can't be placed
 - Roles: **admin**, **editor** and **view only** (read-only share links for instructors and students)
+- Exam sessions and a teaching-assistant field; views by room and by instructor; calendar (.ics), CSV, printable and Excel exports
+- Changes made offline are kept in the browser and sent when the term is opened again
 - Comments on sessions (viewers can comment too), with open-comment badges and a Comments view
 - Responsive layout (phone agenda view, bottom tab bar), light and dark themes
 - Dashboard with load charts and session analytics
@@ -51,7 +53,7 @@ That's it. You get a live `https://kronos-timetable.vercel.app` URL.
 
 ## Terms and real-time collaboration (Firebase)
 
-Everyone works inside a **term**. The first screen lists the terms you belong to (this browser's list, plus your account's if you sign in with Google), with older, archived terms in their own section. From there you can start a new term (empty, or reusing the instructors, rooms, student groups and time slots of an earlier term; classes are never copied) or join one with a code. Every term has three codes, one per role:
+Everyone works inside a **term**. The first screen lists the terms you belong to (this browser's list, plus your account's if you sign in with Google), with older, archived terms in their own section. From there you can start a new term (empty, or reusing the instructors, rooms, student groups and time slots of an earlier term, with or without its courses and weekly class pattern) or join one with a code. Every term has three codes, one per role:
 
 | Role | Can do | Gets it by |
 |------|--------|-----------|
@@ -83,7 +85,8 @@ The Firebase project is configured in `src/firebase.js`. To set up or secure it:
 3. **Publish the security rules**: Firebase Console → Realtime Database → Rules, paste
    the contents of [`database.rules.json`](database.rules.json) and Publish. **Do this again
    whenever the file changes** (the role rules need it). The file is generated from
-   `scripts/rules.mjs`; run `node scripts/rules.mjs` after editing that.
+   `scripts/rules.mjs`; run `node scripts/rules.mjs` after editing that. Deploy the app before
+   publishing new rules, then reload any open Kronos tabs.
 4. Keep Google sign-in enabled for personal cloud save.
 
 Codes are 8 characters from a cryptographic random source. Treat the editor and admin codes

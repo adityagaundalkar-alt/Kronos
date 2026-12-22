@@ -2,7 +2,7 @@ import { useState, useContext, useMemo } from "react";
 import { CollabCtx } from "../collab/context.js";
 import { Btn, Badge, Avatar, Segmented, EmptyState } from "../ui/kit.jsx";
 import Icon from "../ui/Icon.jsx";
-import { ago, canDeleteComment, canResolveComment, MAX_COMMENT } from "../comments.js";
+import { ago, canDeleteComment, canResolveComment, openTotal, MAX_COMMENT } from "../comments.js";
 import { getPalette, DAYS_FULL } from "../constants.js";
 import { timeLabel } from "../timeslots.js";
 
@@ -91,7 +91,7 @@ export function CommentsTab({ state, onOpenAppt }) {
     const out = [];
     Object.entries(comments.byAppt).forEach(([apptId, list]) => {
       const visible = show === "open" ? list.filter(c => !c.resolved) : list;
-      if (!visible.length) return;
+      if (!visible.length || (show === "open" && !appointments[apptId])) return; // a deleted session keeps its comments in case the delete is undone
       out.push({ apptId, appt: appointments[apptId], list: visible, last: Math.max(...visible.map(c => c.at || 0)) });
     });
     return out.sort((a, b) => b.last - a.last);
@@ -100,7 +100,7 @@ export function CommentsTab({ state, onOpenAppt }) {
   if (!session) {
     return <div style={{ padding: 22 }}><EmptyState title="Comments live in shared terms">Open a term to let your team, instructors and students comment on sessions.</EmptyState></div>;
   }
-  const totalOpen = Object.values(comments.open).reduce((a, b) => a + b, 0);
+  const totalOpen = openTotal(comments.open, appointments);
   return (
     <div style={{ height: "100%", overflowY: "auto", padding: "16px 22px 28px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>

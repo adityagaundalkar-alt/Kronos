@@ -11,6 +11,7 @@ export const VIEWS = [
   { id: "courses",      icon: "courses",   label: "Courses",       group: "data", need: "edit" },
   { id: "assets",       icon: "assets",    label: "Instructors & rooms", group: "data", need: "edit", title: "Instructors, rooms and groups" },
   { id: "instructor",   icon: "person",    label: "By instructor", group: "data", sub: "One person's week at a glance" },
+  { id: "room",         icon: "assets",    label: "By room",       group: "data", sub: "What is on in one room, week by week" },
   { id: "conflicts",    icon: "warn",      label: "Conflicts",     group: "review" },
   { id: "comments",     icon: "chat",      label: "Comments",      group: "review", need: "room", sub: "Questions and feedback on sessions" },
   { id: "activity",     icon: "activity",  label: "Live activity", group: "review", need: "room" },

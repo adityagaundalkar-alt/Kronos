@@ -25,7 +25,7 @@ import {
   query,
   limitToLast
 } from "firebase/database";
-import { COLLECTIONS } from "./sync.js";
+import { COLLECTIONS, PUBLIC_COLLECTIONS } from "./sync.js";
 import { createAccess } from "./access.js";
 
 // Web API keys are not secrets; access is controlled by the Realtime Database
@@ -183,9 +183,21 @@ export const superApi = {
 
 export const removeMyTerm = (uid, code) => remove(ref(db, `users/${uid}/terms/${code}`));
 
+const isDenied = (e) => /permission[_ ]denied/i.test(`${e?.code || ""} ${e?.message || ""}`);
+/** The parts of a timetable that a view-only member may read (no email addresses, no history). */
+const loadPublic = async (code) => {
+  const parts = await Promise.all([...PUBLIC_COLLECTIONS, "config"].map(async (c) => [c, await store.get(`rooms/${code}/v2/${c}`)]));
+  return Object.fromEntries(parts.filter(([, v]) => v !== null));
+};
 /** Returns { tree } (v2 data), { legacy } (old whole-state blob) or null. */
 export const loadRoom = async (code) => {
-  const v2 = await get(roomRef(code, "v2"));
+  let v2;
+  try { v2 = await get(roomRef(code, "v2")); }
+  catch (e) {
+    if (!isDenied(e)) throw e;
+    const tree = await loadPublic(code); // view-only access
+    return Object.keys(tree).length ? { tree } : null;
+  }
   if (v2.exists()) return { tree: v2.val() };
   const legacy = await get(roomRef(code, "state"));
   return legacy.exists() ? { legacy: legacy.val() } : null;
@@ -210,15 +222,16 @@ export const updateRoom = (code, updates) =>
  * Live per-item listeners. onChange(collection, id, value|null) fires once per
  * existing item at start, then for every later add/change/remove (including our
  * own writes, which callers should treat as no-ops). Returns an unsubscribe fn.
+ * `viewer`: leave out what view-only members may not read.
  */
-export const subscribeRoom = (code, onChange, onError) => {
+export const subscribeRoom = (code, onChange, onError, { viewer = false } = {}) => {
   const unsubs = [];
-  COLLECTIONS.forEach((col) => {
-    const r = roomRef(code, `v2/${col}`);
+  (viewer ? PUBLIC_COLLECTIONS : COLLECTIONS).forEach((col) => {
+    const r = col === "changelog" ? query(roomRef(code, "v2/changelog"), limitToLast(200)) : roomRef(code, `v2/${col}`);
     const fire = (snap) => onChange(col, snap.key, snap.val());
     unsubs.push(onChildAdded(r, fire, onError));
     unsubs.push(onChildChanged(r, fire, onError));
-    unsubs.push(onChildRemoved(r, (snap) => onChange(col, snap.key, null), onError));
+    if (col !== "changelog") unsubs.push(onChildRemoved(r, (snap) => onChange(col, snap.key, null), onError)); // history is never removed
   });
   unsubs.push(onValue(roomRef(code, "v2/config"), (snap) => onChange("config", undefined, snap.val()), onError));
   return () => unsubs.forEach((u) => { try { u(); } catch { /* already detached */ } });
@@ -244,12 +257,18 @@ export const pushOp = (code, op) => push(roomRef(code, "ops"), op);
 
 export const subscribeOps = (code, cb) => {
   const q = query(roomRef(code, "ops"), limitToLast(50));
-  return onChildAdded(q, (snap) => cb({ key: snap.key, ...snap.val() }));
+  return onChildAdded(q, (snap) => cb({ key: snap.key, ...plain(snap.val()) }), () => {});
 };
+
+/** A record with only simple values, so a malformed one can't break the page. */
+const plain = (v) => Object.fromEntries(Object.entries(v && typeof v === "object" ? v : {}).filter(([, x]) => x === null || typeof x !== "object"));
+
+/** Calls back with true / false as the connection to the database comes and goes. */
+export const subscribeConnection = (cb) => onValue(ref(db, ".info/connected"), (snap) => cb(snap.val() === true));
 
 // --- Presence (one node per user; removed automatically on disconnect) ---
 export const subscribePresence = (code, cb) =>
-  onValue(roomRef(code, "presence"), (snap) => cb(snap.val() || {}));
+  onValue(roomRef(code, "presence"), (snap) => cb(Object.fromEntries(Object.entries(snap.val() || {}).map(([k, p]) => [k, plain(p)]))), () => {});
 
 /**
  * Announce ourselves in a room. Re-announces after network reconnects and

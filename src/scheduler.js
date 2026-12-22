@@ -321,7 +321,7 @@ export function runAutoSchedule(state, jobs, { makeId = randomId } = {}) {
     // Replace mode: lift this course's unlocked sessions out of the way first (restored per week if nothing replaces them).
     const lifted = [];
     if (job.replaceExisting) {
-      Object.values(state.appointments || {}).filter(a => a && (job.custom ? (!a.courseId && a.courseName === course.name) : (a.courseId === job.courseId && (a.sectionId || "") === (job.sectionId || "") && (a.kind === "extra") === (job.kind === "extra"))) && !a.locked && weeks.includes(a.weekNum))
+      Object.values(state.appointments || {}).filter(a => a && (job.custom ? (!a.courseId && a.courseName === course.name) : (a.courseId === job.courseId && (a.sectionId || "") === (job.sectionId || "") && (a.kind === "extra") === (job.kind === "extra") && a.kind !== "exam")) && !a.locked && weeks.includes(a.weekNum))
         .forEach(a => { lifted.push(a); index.remove(a); });
     }
 
