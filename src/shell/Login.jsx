@@ -1,6 +1,29 @@
 import { useState } from "react";
 import { signInWithGoogle, explainAuthError } from "../firebase.js";
 import { Btn } from "../ui/kit.jsx";
+import { paletteById } from "../constants.js";
+
+// A small piece of a real timetable, in the same course colours the app uses. Purely decorative.
+const PREVIEW = [["sky", null, "emerald", "violet", null], ["orange", "rose", null, "cyan", "lime"]];
+function WeekPreview() {
+  return (
+    <div aria-hidden="true" style={{ maxWidth: 440, background: "var(--bg2)", border: "1px solid var(--border2)", borderRadius: "var(--r3)", boxShadow: "var(--shadow)", padding: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6 }}>
+        {["Mon", "Tue", "Wed", "Thu", "Fri"].map(d => <div key={d} style={{ fontSize: 12.5, fontWeight: 600, padding: "0 2px 4px" }}>{d}</div>)}
+        {PREVIEW.flat().map((id, i) => {
+          if (!id) return <div key={i} style={{ height: 52, borderRadius: "var(--r)", background: "var(--bg3)" }} />;
+          const p = paletteById(id);
+          return (
+            <div key={i} className="session" style={{ height: 52, margin: 0, background: p.bg, borderColor: p.border, color: p.accent }}>
+              <span style={{ display: "block", height: 5, width: "60%", borderRadius: 3, background: "currentColor", opacity: .75 }} />
+              <span style={{ display: "block", height: 5, width: "85%", borderRadius: 3, background: "currentColor", opacity: .25, marginTop: 7 }} />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export default function LoginScreen({ onSkip }) {
   const [loading, setLoading] = useState(false);
@@ -22,12 +45,7 @@ export default function LoginScreen({ onSkip }) {
               Build each term's timetable with your team, catch clashes before students do, and share a read-only view with instructors.
             </p>
           </div>
-          <div aria-hidden="true" style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 4, maxWidth: 360, opacity: .9 }}>
-            {Array.from({ length: 15 }, (_, i) => {
-              const filled = [0, 3, 4, 6, 8, 10, 13].includes(i), clash = i === 8;
-              return <div key={i} style={{ height: 24, borderRadius: 4, background: clash ? "var(--danger)" : filled ? "var(--accent)" : "rgba(255,255,255,.08)", opacity: filled ? 1 : 1 }} />;
-            })}
-          </div>
+          <WeekPreview />
         </section>
         <section style={{ padding: "clamp(24px, 5vw, 56px)", display: "flex", flexDirection: "column", justifyContent: "center", maxWidth: 520 }}>
           <h2 style={{ font: "600 32px/1.1 var(--serif)", marginBottom: 8 }}>Welcome</h2>

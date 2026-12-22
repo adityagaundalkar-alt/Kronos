@@ -23,17 +23,17 @@ export const MOBILE_PRIMARY = ["schedule", "conflicts", "comments", "instructor"
 function Badge({ n }) { return n > 0 ? <span className="count">{n}</span> : null; }
 
 export function Rail({ views, view, onView, counts, theme, onToggleTheme, user, onSignIn, onSignOut, signedInHint }) {
-  const groups = ["plan", "data", "review"];
+  const groups = [["plan", ""], ["data", "Manage"], ["review", "Review"]];
   return (
     <aside className="rail" aria-label="Main">
       <div className="brand"><span className="brand-mark" aria-hidden="true">K</span><span className="brand-name">Kronos<small>2.0</small></span></div>
       <nav className="nav" aria-label="Views">
-        {groups.map((g, gi) => {
+        {groups.map(([g, heading]) => {
           const items = views.filter(v => v.group === g);
           if (!items.length) return null;
           return (
             <div key={g} style={{ display: "contents" }}>
-              {gi > 0 && <div className="nav-sep" role="separator" />}
+              {heading && <div className="nav-sep">{heading}</div>}
               {items.map(v => (
                 <button key={v.id} type="button" className="nav-item" aria-current={view === v.id ? "page" : undefined} onClick={() => onView(v.id)} title={v.label}>
                   <Icon name={v.icon} size={19} /><span className="label">{v.label}</span>
