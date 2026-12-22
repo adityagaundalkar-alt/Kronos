@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import ExcelJS from "exceljs";
-import { buildTimetableWorkbook, sheetNamer, exportModel, xlsxFileName, programmeOf, groupFamilies, splitNotes } from "../src/xlsxExport.js";
+import { buildTimetableWorkbook, sheetNamer, exportModel, xlsxFileName, programmeOf, groupFamilies, splitNotes, isLanguageSplit } from "../src/xlsxExport.js";
 
 const SLOTS = [{ id: "am", label: "09:00 – 12:00", short: "Morning" }, { id: "pm", label: "13:00 – 16:00", short: "Afternoon" }, { id: "ev", label: "16:30 – 19:30", short: "Evening" }];
 const state = () => ({
@@ -155,5 +155,22 @@ describe("Excel export", () => {
     const t = wb.getWorksheet("Confirmed Dates Instructors");
     expect(t.getCell("H4").value).toBe("TA: Ann Lee");
     expect(t.getCell("L7").value).toBe("Review");
+  });
+
+  it("puts English/Thai split classes on each programme tab of their cohort, with no tab of their own", () => {
+    const s = state();
+    s.week1Start = "2027-06-21";
+    s.groups = [{ id: "cs", name: "Cohort 9 CS" }, { id: "biz", name: "Cohort 9 Biz" }, { id: "fe", name: "Cohort 9 FE" }, { id: "th", name: "Cohort 9 TH" }, { id: "c19", name: "Cohort 19 CS" }];
+    s.appointments = {
+      e: { id: "e", weekNum: 1, dayIdx: 1, timeId: "am", courseId: "c2", courseCode: "117-401", courseName: "Fundamental English", groupIds: ["fe"], roomId: "r1", num: 1 },
+      k: { id: "k", weekNum: 1, dayIdx: 2, timeId: "am", courseId: "c1", courseCode: "128-101", courseName: "Maths", groupIds: ["cs", "c19"], roomId: "r1", num: 1 },
+    };
+    const wb = buildTimetableWorkbook(ExcelJS, s);
+    expect(wb.worksheets.map(w => w.name).slice(0, 3)).toEqual(["Cohort 9 CS", "Cohort 9 Biz", "Cohort 19 CS"]);
+    expect(wb.getWorksheet("Cohort 9 CS").getCell("E4").value).toContain("Fundamental English"); // 2 rooms a day, so Tuesday starts at E
+    expect(wb.getWorksheet("Cohort 9 Biz").getCell("E4").value).toContain("Fundamental English");
+    expect(wb.getWorksheet("Cohort 19 CS").getCell("E4").value).toBe(null);
+    expect(isLanguageSplit("Cohort 7 TH")).toBe(true);
+    expect(isLanguageSplit("Cohort 7 CS")).toBe(false);
   });
 });

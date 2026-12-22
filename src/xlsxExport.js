@@ -11,6 +11,9 @@ import { iso, slotDate } from "./dates.js";
 import { startKey, customLabel, apptRange, fromMinutes } from "./timeslots.js";
 import { byTimeline, isExtra } from "./plan.js";
 import { sectionsOf } from "./sections.js";
+import { groupFamilies, isLanguageSplit } from "./groups.js";
+
+export { groupFamilies, isLanguageSplit }; // the Schedule tab's group filter uses the same rules
 
 const ROWS_PER_SLOT = 5;   // each slot is 5 rows tall, merged per room, as in the sample
 const DAY_COUNT = 6;       // Monday to Saturday
@@ -134,41 +137,6 @@ export function exportModel(state) {
     return kind ? PROGRAMME_FILLS[kind] : XLSX_FILLS[courseById.get(a.courseId)?.colorId] || (a.courseId ? XLSX_FILLS.sky : null);
   };
   return { s, slots, rooms, groups, courses, appts, columns, weeks, holidays, roomKey, roomById, instrById, groupById, courseById, groupNames, instructorOf, title, event, timeText, cellText, colorOf };
-}
-
-/**
- * Group families. A group's parent is its parentId, or else the group whose name it extends ("Cohort 1" for
- * "Cohort 1 CS", "Cohort 3" for "Cohort 3A IBM", but not "Cohort 1" for "Cohort 12"). A group's sheet shows the
- * sessions of the group itself, of its sub-groups and of the groups above it.
- */
-export function groupFamilies(groups) {
-  const list = groups.map(g => ({ id: String(g.id), name: String(g.name || "").trim(), parentId: g.parentId ? String(g.parentId) : "" }));
-  const ids = new Set(list.map(g => g.id));
-  const parentOf = new Map();
-  list.forEach(g => {
-    if (g.parentId && ids.has(g.parentId) && g.parentId !== g.id) { parentOf.set(g.id, g.parentId); return; }
-    let best = null;
-    list.forEach(p => {
-      if (p.id === g.id || !p.name || g.name.length <= p.name.length) return;
-      if (!g.name.toLowerCase().startsWith(p.name.toLowerCase())) return;
-      const next = g.name[p.name.length];
-      if (/\d/.test(next)) return;                          // "Cohort 1" is not the parent of "Cohort 12"
-      if (!/\s/.test(next) && !/\d$/.test(p.name)) return;  // whole words, or a letter after a number ("Cohort 3" → "Cohort 3A")
-      if (!best || p.name.length > best.name.length) best = p;
-    });
-    if (best) parentOf.set(g.id, best.id);
-  });
-  const kids = new Map();
-  parentOf.forEach((p, c) => (kids.get(p) || kids.set(p, []).get(p)).push(c));
-  const fam = new Map();
-  list.forEach(g => {
-    const out = new Set([g.id]);
-    for (let p = parentOf.get(g.id); p && !out.has(p); p = parentOf.get(p)) out.add(p);
-    const stack = [...(kids.get(g.id) || [])];
-    while (stack.length) { const id = stack.pop(); if (out.has(id)) continue; out.add(id); stack.push(...(kids.get(id) || [])); }
-    fam.set(g.id, out);
-  });
-  return fam;
 }
 
 /**
@@ -376,7 +344,7 @@ export function buildTimetableWorkbook(ExcelJS, state) {
   m.groups.forEach(g => {
     const fam = families.get(String(g.id));
     const appts = m.appts.filter(a => a.groupIds.some(id => fam.has(id)));
-    if (!appts.length) return; // no tab for a group with nothing on it
+    if (!appts.length || isLanguageSplit(g.name)) return; // no tab for a group with nothing on it, or for an English/Thai split
     addTimetableSheet(wb, name(g.name), m, appts, (ws, grid) => courseList(ws, grid.lastCol, g, appts, m));
   });
   const summary = wb.addWorksheet(SUMMARY);
