@@ -168,8 +168,21 @@ export function groupFamilies(groups) {
     while (stack.length) { const id = stack.pop(); if (out.has(id)) continue; out.add(id); stack.push(...(kids.get(id) || [])); }
     fam.set(g.id, out);
   });
+  // Language splits ("Cohort 9 FE", "Cohort 9 TH") take students from every programme of their cohort, so their
+  // classes go on each programme's tab ("Cohort 9 CS", "Cohort 9 Biz") and they get no tab of their own.
+  list.filter(x => isLanguageSplit(x.name)).forEach(sp => {
+    const stem = sp.name.replace(/\s+\S+$/, "").toLowerCase();
+    if (!stem) return;
+    list.forEach(g => {
+      if (isLanguageSplit(g.name) || !g.name.toLowerCase().startsWith(stem + " ")) return;
+      fam.get(g.id).add(sp.id);
+    });
+  });
   return fam;
 }
+
+/** Fundamental English / Thai split groups: names ending in "FE" or "TH" ("Cohort 9 FE"). */
+export const isLanguageSplit = name => /\s(FE|TH)$/i.test(String(name || "").trim());
 
 /**
  * Draw the week grid on `ws`. Returns a Map of appointment id → "B12"-style address of the cell it landed in.
@@ -376,7 +389,7 @@ export function buildTimetableWorkbook(ExcelJS, state) {
   m.groups.forEach(g => {
     const fam = families.get(String(g.id));
     const appts = m.appts.filter(a => a.groupIds.some(id => fam.has(id)));
-    if (!appts.length) return; // no tab for a group with nothing on it
+    if (!appts.length || isLanguageSplit(g.name)) return; // no tab for a group with nothing on it, or for an English/Thai split
     addTimetableSheet(wb, name(g.name), m, appts, (ws, grid) => courseList(ws, grid.lastCol, g, appts, m));
   });
   const summary = wb.addWorksheet(SUMMARY);
