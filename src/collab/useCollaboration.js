@@ -9,7 +9,7 @@ import { browserOutbox } from "../outbox.js";
 import { uid, USER_COLORS, userColor } from "../constants.js";
 import { rememberRoom } from "../state.js";
 import { applyCommentEvent, groupByAppt, openCounts, makeComment } from "../comments.js";
-import { can } from "../access.js";
+import { can, activeRole } from "../access.js";
 import { dedupePresence, fresh } from "../superAdmin.js";
 
 const PRESENCE_STALE_MS = 60000;
@@ -67,9 +67,10 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
   }
 
   // Connect to a room we already have access to (the database role was settled by access.join / createRoom).
-  async function attach({ rid, role, code, legacy, roomName, create, archived }, userName, existingColor) {
+  async function attach({ rid, role: granted, code, legacy, roomName, create, archived }, userName, existingColor) {
+    const u = auth.currentUser, role = activeRole({ role: granted, legacy }, !!u && !u.isAnonymous);
     const sess = {
-      rid, roomCode: rid, code, role, legacy: !!legacy, roomName: roomName || "",
+      rid, roomCode: rid, code, role, granted, needsGoogle: role !== granted, legacy: !!legacy, roomName: roomName || "",
       userId: uid(), uid: auth.currentUser?.uid || null, userName,
       userColor: existingColor || userColor(Math.floor(Math.random() * USER_COLORS.length)),
     };
@@ -84,12 +85,12 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
       if (archived !== !!cur.archived || name !== cur.roomName) {
         const next = { ...cur, archived, roomName: name };
         sessionRef.current = next; setSession(next);
-        rememberRoom(cur.code, name, cur.role, archived);
+        rememberRoom(cur.code, name, cur.granted, archived);
       }
     }, () => {}));
     cleanupRef.current.push(subscribeComments(rid, (id, v) => setCommentMap(m => applyCommentEvent(m, id, v)), () => {}));
     presenceCtl.current = joinPresence(rid, sess.userId, { name: userName, color: sess.userColor, role, tab: "schedule", editing: null });
-    recordLogin(userName, { rid, role, name: roomName });
+    recordLogin(userName, { rid, role: granted, name: roomName });
     const t = setInterval(() => setTick(x => x + 1), 15000); // re-evaluate who is stale
     cleanupRef.current.push(() => clearInterval(t));
     return sess;
@@ -127,7 +128,8 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
   const rejoin = useCallback(async () => {
     const s = sessionRef.current;
     if (!s || busy.current) return false;
-    const { code, userName, roomName, archived, userColor: color } = s;
+    const { code, roomName, archived, userColor: color } = s, u = auth.currentUser;
+    const userName = (s.needsGoogle && !u?.isAnonymous && (u?.displayName || u?.providerData?.[0]?.displayName)) || s.userName;
     teardown();
     busy.current = true;
     try {
@@ -160,7 +162,7 @@ export function useCollaboration({ getState, applyRemote, toast, sanitize, backu
   async function upgradeLegacy() {
     const s = sessionRef.current;
     const up = await access.upgradeLegacy(s.rid);
-    const next = { ...s, role: "admin", legacy: false, code: up.codes.admin };
+    const next = { ...s, role: "admin", granted: "admin", legacy: false, code: up.codes.admin };
     sessionRef.current = next; setSession(next);
     presenceCtl.current?.update({ role: "admin" });
     rememberRoom(up.codes.admin, s.roomName, "admin");

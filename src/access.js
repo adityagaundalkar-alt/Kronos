@@ -20,7 +20,7 @@ export const ROLES = ["admin", "editor", "viewer"];
 export const ROLE_LABEL = { admin: "Admin", editor: "Editor", viewer: "Viewer" };
 export const ROLE_BLURB = {
   admin: "Full control, including sharing and changing codes",
-  editor: "Can edit the timetable and comment",
+  editor: "Can edit the timetable and comment, after signing in with Google",
   viewer: "Can view and comment, but not edit",
 };
 
@@ -29,6 +29,11 @@ const CAN = {
   editor: { view: true, comment: true, edit: true, share: false, moderate: true },
   viewer: { view: true, comment: true, edit: false, share: false, moderate: false },
 };
+/**
+ * The role someone can use right now. Editors have to be signed in with Google (the database rules check it too); until
+ * they are, the editor code lets them view and comment. Rooms from before roles existed stay open to everyone.
+ */
+export const activeRole = ({ role, legacy }, signedIn) => (role === "editor" && !legacy && !signedIn ? "viewer" : role);
 /** What a role may do. `action`: view | comment | edit | share | moderate (delete others' comments). */
 export const can = (role, action) => !!CAN[role]?.[action];
 

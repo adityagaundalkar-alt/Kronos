@@ -2,14 +2,14 @@ import { describe, it, expect, beforeEach } from "vitest";
 import fs from "node:fs";
 import { buildRules } from "../scripts/rules.mjs";
 import { createRulesDb } from "./helpers/rulesDb.js";
-import { createAccess, can, genCode, genRid, normalizeCode, isValidCode, joinLink, codeFromSearch } from "../src/access.js";
+import { createAccess, can, activeRole, genCode, genRid, normalizeCode, isValidCode, joinLink, codeFromSearch } from "../src/access.js";
 
 const rules = JSON.parse(fs.readFileSync(new URL("../database.rules.json", import.meta.url)));
 const denied = { code: "PERMISSION_DENIED" };
 
 let db, seq;
-const person = uid => {
-  const store = db.as(uid);
+const person = (uid, ...identity) => {
+  const store = db.as(uid, ...identity);
   return { uid, store, access: createAccess(store, () => uid) };
 };
 const codeFactory = (prefix = "CODE") => { let n = 0; return () => `${prefix}${String(++n).padStart(8 - prefix.length, "0")}`; }; // deterministic, 8 chars
@@ -20,7 +20,7 @@ let room; // { rid, codes }
 beforeEach(async () => {
   db = createRulesDb(rules);
   seq = 0;
-  [alice, bob, cara, dave, mallory] = ["alice", "bob", "cara", "dave", "mallory"].map(person);
+  [alice, bob, cara, dave, mallory] = ["alice", "bob", "cara", "dave", "mallory"].map(u => person(u, ...(u === "bob" ? ["google.com", { email: "bob@uni.example", email_verified: true }] : [])));
   room = await alice.access.createRoom({ name: "CS Dept", makeCode: codeFactory() });
   // admin writes some timetable data
   await alice.store.set(`rooms/${room.rid}/v2/config`, { week1Start: "2026-01-05" });
@@ -233,7 +233,7 @@ describe("rotating and switching off codes", () => {
     // the old code no longer opens anything; the new one does
     expect(await dave.access.resolve(room.codes.editor)).toBeNull();
     await dave.access.join("NEWEDIT1");
-    await dave.store.set(`rooms/${room.rid}/v2/courses/c10`, { id: "c10" });
+    await person("dave", "google.com").store.set(`rooms/${room.rid}/v2/courses/c10`, { id: "c10" });
     // bob can come back with the new code
     await bob.access.join("NEWEDIT1");
     await bob.store.set(`rooms/${room.rid}/v2/courses/c11`, { id: "c11" });
@@ -289,7 +289,7 @@ describe("older rooms (no roles)", () => {
     expect(up.codes.editor).toBe(LEGACY); // the old code keeps working, now as the editor code
     expect(await dave.access.resolve(LEGACY)).toMatchObject({ rid: LEGACY, role: "editor", legacy: false });
     await dave.access.join(LEGACY);
-    await dave.store.set(`rooms/${LEGACY}/v2/courses/z`, { id: "z" });
+    await person("dave", "google.com").store.set(`rooms/${LEGACY}/v2/courses/z`, { id: "z" });
     const viewer = await bob.access.join(up.codes.viewer);
     expect(viewer.role).toBe("viewer");
     await expect(bob.store.set(`rooms/${LEGACY}/v2/courses/y`, { id: "y" })).rejects.toMatchObject(denied);
@@ -522,5 +522,35 @@ describe("super admin", () => {
   it("nobody else can delete a whole term, not even its admin", async () => {
     await expect(alice.store.remove(`rooms/${room.rid}`)).rejects.toMatchObject(denied);
     await expect(boss().set(`rooms/${room.rid}`, { meta: { name: "x" } })).rejects.toMatchObject(denied);
+  });
+});
+
+describe("editors sign in with Google", () => {
+  const at = p => `rooms/${room.rid}/${p}`;
+  const session = { id: "a1", weekNum: 1, dayIdx: 0, timeId: "am" };
+  it("the editor code alone lets someone view and comment, not edit", async () => {
+    await dave.access.join(room.codes.editor);
+    expect(await dave.store.get(at("v2/courses"))).toBeTruthy();
+    await dave.store.set(at("comments/x1"), { apptId: "a1", uid: "dave", name: "Dave", role: "viewer", text: "hi", at: 1 });
+    await expect(dave.store.set(at("comments/x2"), { apptId: "a1", uid: "dave", name: "Dave", role: "editor", text: "hi", at: 1 })).rejects.toMatchObject(denied);
+    await expect(dave.store.set(at("v2/appointments/a1"), session)).rejects.toMatchObject(denied);
+    for (const p of ["v2/contacts", "v2/changelog", "ops", "versions", "secrets/editor"]) await expect(dave.store.get(at(p))).rejects.toMatchObject(denied);
+    expect(await dave.access.getCodes(room.rid)).toEqual({ viewer: room.codes.viewer });
+  });
+  it("the same person can edit once Google is linked, whichever way the token says it", async () => {
+    await dave.access.join(room.codes.editor);
+    await person("dave", "google.com").store.set(at("v2/appointments/a1"), session);
+    await person("dave", "anonymous", { email: "d@uni.example", email_verified: true }).store.set(at("v2/appointments/a1"), { ...session, dayIdx: 1 });
+    await expect(person("dave", "password", { email: "d@uni.example", email_verified: false }).store.set(at("v2/appointments/a1"), session)).rejects.toMatchObject(denied);
+  });
+  it("signing in without the editor code gives nothing extra", async () => {
+    await expect(person("cara", "google.com").store.set(at("v2/appointments/a1"), session)).rejects.toMatchObject(denied);
+  });
+  it("an admin without an account keeps full access", async () => { await alice.store.set(at("v2/appointments/a1"), session); });
+  it("the app shows the same thing", () => {
+    expect(activeRole({ role: "editor" }, false)).toBe("viewer");
+    expect(activeRole({ role: "editor" }, true)).toBe("editor");
+    expect(activeRole({ role: "editor", legacy: true }, false)).toBe("editor");
+    expect(activeRole({ role: "admin" }, false)).toBe("admin");
   });
 });

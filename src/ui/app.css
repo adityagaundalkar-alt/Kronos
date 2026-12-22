@@ -242,7 +242,7 @@ button.pill:hover { filter: brightness(.97); }
   .top { padding: 10px 14px 9px; gap: 8px; align-items: center; }
   .top-actions .hide-sm, .roombar .hide-sm { display: none !important; }
   .roombar { padding: 5px 12px; gap: 8px; }
-  .roombar .btn { padding: 0; width: 40px; } .roombar .pill { padding: 4px 9px; }
+  .roombar .btn:not(.primary) { padding: 0; width: 40px; } .roombar .pill { padding: 4px 9px; }
   .scrim { align-items: flex-end; padding: 0; }
   .dialog { max-width: none !important; border-radius: 18px 18px 0 0; max-height: 92vh; max-height: 92dvh; animation: sheetUp .22s ease-out; }
   .dialog-head { padding: 14px 16px 12px; }

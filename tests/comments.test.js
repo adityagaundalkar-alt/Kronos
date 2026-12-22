@@ -66,7 +66,7 @@ describe("who may do what (UI mirror of the rules)", () => {
   it("the UI mirror agrees with the real rules", async () => {
     const rules = JSON.parse(fs.readFileSync(new URL("../database.rules.json", import.meta.url)));
     const db = createRulesDb(rules);
-    const mk = u => { const s = db.as(u); return { uid: u, store: s, access: createAccess(s, () => u) }; };
+    const mk = u => { const s = db.as(u, u === "edi" ? "google.com" : "anonymous"); return { uid: u, store: s, access: createAccess(s, () => u) }; };
     const [admin, editor, viewer, other] = ["adm", "edi", "vie", "oth"].map(mk);
     const room = await admin.access.createRoom({ name: "R", makeCode: (() => { let n = 0; return () => "RULE000" + ++n; })() });
     await editor.access.join(room.codes.editor); await viewer.access.join(room.codes.viewer); await other.access.join(room.codes.viewer);

@@ -14,10 +14,14 @@ const validRid = `$rid.matches(/^[A-Za-z0-9]{6,24}$/)`;
 // Old rooms: no roles, everyone with the code edits. The room has to exist already, so nothing can be stored in made-up ones.
 const legacyOpen = `(root.child('rooms/'+$rid).exists() && !root.child('rooms/'+$rid+'/secrets').exists())`;
 const isAdmin = `(${isSuper} || ${has("admin")})`;
-const isEditor = `(${has("editor")})`;
+// Editors sign in with Google, so every change has a real account behind it. Someone who has the editor code but hasn't
+// signed in can view and comment. (A Google account linked to an earlier anonymous identity counts through its address.)
+const signedIn = "(auth.token.firebase.sign_in_provider === 'google.com' || auth.token.email_verified === true)";
+const hasEditorCode = `(${has("editor")})`;
+const isEditor = `(${hasEditorCode} && ${signedIn})`;
 const isViewer = `(${has("viewer")})`;
 const canEdit = `(${legacyOpen} || ${isAdmin} || ${isEditor})`;
-const isMember = `(${legacyOpen} || ${isAdmin} || ${isEditor} || ${isViewer})`;
+const isMember = `(${legacyOpen} || ${isAdmin} || ${hasEditorCode} || ${isViewer})`;
 const notArchived = `root.child('rooms/'+$rid+'/meta/archived').val() !== true`; // an archived term is read-only for everyone
 const authed = `auth != null && ${validRid}`;
 
@@ -172,7 +176,7 @@ export function buildRules() {
             ".write": read(`((!data.exists() && (!root.child('rooms/'+$rid+'/meta').exists() || root.child('rooms/'+$rid+'/meta/ownerId').val() === auth.uid)) || ${isAdmin})`),
             admin: { ".read": read(isAdmin) },
             editor: { ".read": read(`(${isAdmin} || ${isEditor})`) },
-            viewer: { ".read": read(`(${isAdmin} || ${isEditor} || ${isViewer})`) },
+            viewer: { ".read": read(`(${isAdmin} || ${hasEditorCode} || ${isViewer})`) },
           },
 
           // "This person joined with this code". People may only add themselves, and only with a real code.
